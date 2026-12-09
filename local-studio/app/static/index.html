@@ -1250,7 +1250,7 @@ async function openRunningHeadsModal() {
   const res = await fetch(`/api/books/${currentBook.id}/running-heads`).then(r => r.json());
   _rhCandidates = res.candidates || [];
   if (!_rhCandidates.length) {
-    box.innerHTML = '<div style="color:#666;padding:8px;">No repeating headers/footers detected yet (need 3+ OCR'd pages).</div>';
+    box.innerHTML = '<div style="color:#666;padding:8px;">No repeating headers/footers detected yet (need 3+ OCR pages).</div>';
     return;
   }
   box.innerHTML = _rhCandidates.map((c, i) => `
