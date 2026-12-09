@@ -1,1 +1,1 @@
-"""Surya Remote OCR Studio."""
+"""Surya Remote OCR Studio v2."""

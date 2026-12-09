@@ -5,11 +5,12 @@ from __future__ import annotations
 import html
 import io
 import re
+from .myanmar_tools import normalize_myanmar_unicode
 
 _XML_BAD_RE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
 
 def _xml_clean(s: str) -> str:
-    return _XML_BAD_RE.sub('', s or '')
+    return normalize_myanmar_unicode(_XML_BAD_RE.sub('', s or ''))
 from pathlib import Path
 from typing import Dict, List
 import zipfile
@@ -59,7 +60,18 @@ def export_markdown(book: dict) -> str:
 
 
 def export_html(book: dict) -> str:
-    title = html.escape(book.get("title", "OCR Book"))
+    title = html.escape(_xml_clean(book.get("title", "OCR Book")))
+    author_clean = _xml_clean(book.get("author", "")).strip()
+    author_xml = f"<dc:creator>{html.escape(author_clean)}</dc:creator>" if author_clean else ""
+    cover_bytes = None
+    cover_page = int(book.get("cover_page") or 0)
+    if pages_dir and cover_page > 0:
+        pl = book.get("pages") or []
+        if 1 <= cover_page <= len(pl):
+            cp = pages_dir / pl[cover_page - 1].get("image_file", "")
+            if cp.is_file():
+                cover_bytes = cp.read_bytes()
+    cover_manifest_xml = '<item id="cover-img" href="cover.png" media-type="image/png" properties="cover-image"/>' if cover_bytes else ""
     body_parts: List[str] = []
     for p in book.get("pages", []):
         if p.get("mode") == "skip":
@@ -122,7 +134,22 @@ def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
     for attr in ("w:ascii", "w:hAnsi", "w:cs", "w:eastAsia"):
         rFonts.set(qn(attr), "Pyidaungsu")
 
+    cover_page = int(book.get("cover_page") or 0)
+    if cover_page > 0:
+        pages_list = book.get("pages") or []
+        if 1 <= cover_page <= len(pages_list):
+            c_img = pages_dir / pages_list[cover_page - 1].get("image_file", "")
+            if c_img.is_file():
+                doc.add_picture(str(c_img), width=Inches(5.8))
+                doc.add_page_break()
     doc.add_heading(_xml_clean(book.get("title", "OCR Book")), level=0)
+    author = _xml_clean(book.get("author", "")).strip()
+    if author:
+        ap = doc.add_paragraph(author)
+        for run in ap.runs:
+            run.font.name = "Pyidaungsu"
+            run.font.size = Pt(13)
+            run.italic = True
 
     for p in book.get("pages", []):
         mode = p.get("mode", "ocr")
@@ -170,9 +197,20 @@ def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
     return buf.getvalue()
 
 
-def export_epub_bytes(book: dict) -> bytes:
+def export_epub_bytes(book: dict, pages_dir: Path | None = None) -> bytes:
     """Pure-Python EPUB 3 exporter with Burmese UTF-8 XHTML and TOC."""
-    title = html.escape(book.get("title", "OCR Book"))
+    title = html.escape(_xml_clean(book.get("title", "OCR Book")))
+    author_clean = _xml_clean(book.get("author", "")).strip()
+    author_xml = f"<dc:creator>{html.escape(author_clean)}</dc:creator>" if author_clean else ""
+    cover_bytes = None
+    cover_page = int(book.get("cover_page") or 0)
+    if pages_dir and cover_page > 0:
+        pl = book.get("pages") or []
+        if 1 <= cover_page <= len(pl):
+            cp = pages_dir / pl[cover_page - 1].get("image_file", "")
+            if cp.is_file():
+                cover_bytes = cp.read_bytes()
+    cover_manifest_xml = '<item id="cover-img" href="cover.png" media-type="image/png" properties="cover-image"/>' if cover_bytes else ""
     book_id = book.get("id", "surya-book")
 
     sections: List[str] = []
@@ -217,12 +255,14 @@ def export_epub_bytes(book: dict) -> bytes:
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     <dc:identifier id="uid">urn:uuid:{book_id}</dc:identifier>
     <dc:title>{title}</dc:title>
+    {author_xml}
     <dc:language>my</dc:language>
   </metadata>
   <manifest>
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
     <item id="content" href="content.xhtml" media-type="application/xhtml+xml"/>
     <item id="css" href="style.css" media-type="text/css"/>
+    {cover_manifest_xml}
   </manifest>
   <spine><itemref idref="content"/></spine>
 </package>
@@ -242,4 +282,6 @@ def export_epub_bytes(book: dict) -> bytes:
         zf.writestr("OEBPS/nav.xhtml", nav_xhtml, compress_type=zipfile.ZIP_DEFLATED)
         zf.writestr("OEBPS/content.xhtml", chapter_xhtml, compress_type=zipfile.ZIP_DEFLATED)
         zf.writestr("OEBPS/style.css", style_css, compress_type=zipfile.ZIP_DEFLATED)
+        if cover_bytes:
+            zf.writestr("OEBPS/cover.png", cover_bytes, compress_type=zipfile.ZIP_DEFLATED)
     return buf.getvalue()

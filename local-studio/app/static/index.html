@@ -110,7 +110,8 @@
   .b-err { background: var(--danger-bg); color: var(--danger-fg); }
 
   /* Col 2: PDF Viewer with bbox overlays */
-  .pdf-scroll { flex: 1; overflow: auto; background: #eef1f5; padding: 14px; display: flex; justify-content: center; align-items: flex-start; }
+  .pdf-scroll { flex: 1; overflow: auto; background: #eef1f5; padding: 14px; text-align: center; }
+  .zoom-btn-active { background: #2563eb !important; color: #fff !important; border-color: #2563eb !important; }
   .pdf-stage { position: relative; display: inline-block; box-shadow: 0 4px 16px rgba(0,0,0,.1); background: #fff; }
   .pdf-stage img { display: block; max-width: none; }
   .bbox-layer { position: absolute; inset: 0; }
@@ -216,6 +217,8 @@
   <div class="dropdown" id="exportWrap" style="display:none;">
     <button class="btn btn-primary" id="btnExport">Export ▾</button>
     <div class="dropdown-menu" id="exportMenu">
+      <button class="dropdown-item" style="font-weight:600;color:#1d4ed8;" onclick="openExportModal()">Export Settings (Title / Author / Cover)…</button>
+      <div style="border-top:1px solid #e5e7eb;margin:4px 0;"></div>
       <button class="dropdown-item" onclick="exportBook('docx')">Word (.docx — Pyidaungsu)</button>
       <button class="dropdown-item" onclick="exportBook('epub')">EPUB E-Book (.epub)</button>
       <button class="dropdown-item" onclick="exportBook('html')">HTML Document (.html)</button>
@@ -257,11 +260,13 @@
   <div class="pane">
     <div class="pane-head">
       <span class="pane-title" id="pdfTitle">PDF · page 1</span>
-      <div style="display:flex;align-items:center;gap:10px;font-size:12px;">
-        <label style="cursor:pointer;"><input type="checkbox" id="chkBlocks" checked onchange="renderPdfOverlays()"/> Show blocks</label>
-        <button class="btn" style="padding:2px 7px;" onclick="setZoom(zoom - 0.15)">−</button>
-        <span id="zoomLabel">100%</span>
-        <button class="btn" style="padding:2px 7px;" onclick="setZoom(zoom + 0.15)">+</button>
+      <div style="display:flex;align-items:center;gap:6px;font-size:12px;">
+        <label style="cursor:pointer;margin-right:4px;"><input type="checkbox" id="chkBlocks" checked onchange="renderPdfOverlays()"/> Show blocks</label>
+        <button class="btn zoom-btn-active" id="btnFitPage" style="padding:2px 7px;font-size:11px;" title="စာမျက်နှာတစ်ခုလုံး အပြည့်ကြည့်ရန်" onclick="setZoomMode('page')">Fit</button>
+        <button class="btn" id="btnFitWidth" style="padding:2px 7px;font-size:11px;" title="အကျယ်အပြည့်ကြည့်ရန်" onclick="setZoomMode('width')">Width</button>
+        <button class="btn" style="padding:2px 7px;" onclick="stepZoom(-1)">−</button>
+        <span id="zoomLabel" style="min-width:38px;text-align:center;">Fit</span>
+        <button class="btn" style="padding:2px 7px;" onclick="stepZoom(1)">+</button>
       </div>
     </div>
     <div class="pdf-scroll" id="pdfScroll">
@@ -333,6 +338,16 @@
       <div style="border-top:1px solid var(--border);padding-top:12px;">
         <div class="sec-label">Left out on every page</div>
         <div id="globalExclList" style="font-size:11px;color:var(--muted);">Nothing yet. Use "Remove from all pages" on a running header or page number.</div>
+      </div>
+
+      <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:12px;">
+        <div class="sec-label">Smart Book Tools</div>
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <button class="btn" style="justify-content:center;font-size:12px;" onclick="openRunningHeadsModal()">Auto-Detect Headers / Footers</button>
+          <button class="btn" style="justify-content:center;font-size:12px;" onclick="runSmartCheckScan()">Smart Check Scan (အမှားစစ်)</button>
+          <button class="btn" style="justify-content:center;font-size:12px;" onclick="runMyanmarNormalize()">Normalize Myanmar Unicode</button>
+        </div>
+        <div id="smartToolStatus" style="font-size:11px;color:var(--muted);margin-top:6px;"></div>
       </div>
     </div>
   </div>
@@ -424,6 +439,7 @@ let selectedBlockIdx = null;
 let pageFilter = 'all';
 let resultTab = 'read';
 let zoom = 0.72;
+let pdfZoomMode = 'page';
 let pollTimer = null;
 let autoSaveTimer = null;
 let dirtyBlocks = false;
@@ -586,18 +602,51 @@ function renderCurrentPage() {
   renderInspector();
 }
 
-function setZoom(z) {
-  zoom = Math.max(0.3, Math.min(2.2, z));
+function updateZoomButtons() {
+  const bp = document.getElementById('btnFitPage');
+  const bw = document.getElementById('btnFitWidth');
+  if (bp) bp.classList.toggle('zoom-btn-active', pdfZoomMode === 'page');
+  if (bw) bw.classList.toggle('zoom-btn-active', pdfZoomMode === 'width');
+}
+
+function setZoomMode(mode) {
+  pdfZoomMode = mode;
+  updateZoomButtons();
   applyZoom();
+}
+
+function setZoom(z) {
+  pdfZoomMode = 'manual';
+  zoom = Math.max(0.08, Math.min(3.0, z));
+  updateZoomButtons();
+  applyZoom();
+}
+
+function stepZoom(dir) {
+  const factor = dir > 0 ? 1.18 : (1 / 1.18);
+  setZoom(zoom * factor);
 }
 
 function applyZoom() {
   const img = document.getElementById('pdfImg');
-  if (img.naturalWidth) {
-    img.style.width = Math.round(img.naturalWidth * zoom) + 'px';
+  const scroll = document.getElementById('pdfScroll');
+  if (img && img.naturalWidth && img.naturalHeight && scroll) {
+    const availW = Math.max(160, scroll.clientWidth - 28);
+    const availH = Math.max(160, scroll.clientHeight - 28);
+    if (pdfZoomMode === 'page') {
+      zoom = Math.min(availW / img.naturalWidth, availH / img.naturalHeight);
+    } else if (pdfZoomMode === 'width') {
+      zoom = availW / img.naturalWidth;
+    }
+    zoom = Math.max(0.08, Math.min(3.0, zoom));
+    img.style.width = Math.max(80, Math.floor(img.naturalWidth * zoom)) + 'px';
+    img.style.height = 'auto';
   }
-  document.getElementById('zoomLabel').textContent = Math.round(zoom * 100) + '%';
+  const lbl = document.getElementById('zoomLabel');
+  if (lbl) lbl.textContent = Math.round(zoom * 100) + '%';
+  updateZoomButtons();
 }
+window.addEventListener('resize', () => { if (pdfZoomMode !== 'manual') applyZoom(); });
 
 function renderPdfOverlays() {
   const layer = document.getElementById('bboxLayer');
@@ -967,7 +1016,7 @@ document.addEventListener('keydown', e => {
   else if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey) { e.preventDefault(); readPageAgain(); }
 });
 document.getElementById('pdfScroll').addEventListener('wheel', e => {
-  if (e.ctrlKey) { e.preventDefault(); setZoom(zoom + (e.deltaY < 0 ? 0.1 : -0.1)); }
+  if (e.ctrlKey) { e.preventDefault(); stepZoom(e.deltaY < 0 ? 1 : -1); }
 }, { passive: false });
 
 checkHealth();
@@ -1037,6 +1086,156 @@ async function saveRemoteWorkers() {
   } else {
     out.style.color = '#b91c1c';
     out.textContent = results.length ? ('Failed: ' + results.map(x => x.message).join('; ')) : 'Cleared workers.';
+  }
+}
+</script>
+
+
+<!-- Export Metadata & Cover Modal -->
+<div id="exportModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:65;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:12px;width:480px;max-width:94vw;padding:20px 22px;box-shadow:0 16px 40px rgba(0,0,0,.22);">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <h3 style="margin:0;font-size:16px;">Export Settings (Title / Author / Cover)</h3>
+      <button class="btn" onclick="document.getElementById('exportModal').style.display='none'">Close</button>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px;font-size:13px;">
+      <div>
+        <label style="font-weight:600;display:block;margin-bottom:4px;">စာအုပ်အမည် (Book Title)</label>
+        <input id="expTitle" type="text" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;box-sizing:border-box;">
+      </div>
+      <div>
+        <label style="font-weight:600;display:block;margin-bottom:4px;">ကျမ်းပြုဆရာတော် / စာရေးသူ (Author — Optional)</label>
+        <input id="expAuthor" type="text" placeholder="ဥပမာ — သပြေကန်ဆရာတော်ဘုရားကြီး" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;box-sizing:border-box;">
+      </div>
+      <div>
+        <label style="font-weight:600;display:block;margin-bottom:4px;">မျက်နှာဖုံးစာမျက်နှာ (Cover Image Page)</label>
+        <select id="expCover" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+          <option value="0">None (မျက်နှာဖုံးပုံ မထည့်ပါ)</option>
+          <option value="1">Page 1 (ပထမစာမျက်နှာကို မျက်နှာဖုံးထည့်မည်)</option>
+          <option value="2">Page 2</option>
+        </select>
+      </div>
+    </div>
+    <div id="expMetaStatus" style="font-size:12px;color:#15803d;margin:10px 0 6px;min-height:16px;"></div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:8px;">
+      <button class="btn" onclick="saveExportMeta()">Save Info</button>
+      <button class="btn btn-primary" onclick="saveAndExport('docx')">Save &amp; Export Word (.docx)</button>
+      <button class="btn" onclick="saveAndExport('epub')">Save &amp; Export EPUB</button>
+    </div>
+  </div>
+</div>
+
+<!-- Auto Running-Heads Modal -->
+<div id="runningHeadsModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:65;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:12px;width:540px;max-width:94vw;padding:20px 22px;box-shadow:0 16px 40px rgba(0,0,0,.22);">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <h3 style="margin:0;font-size:16px;">Auto-Detected Headers / Footers / Page Numbers</h3>
+      <button class="btn" onclick="document.getElementById('runningHeadsModal').style.display='none'">Close</button>
+    </div>
+    <p style="font-size:12px;color:#555;margin:0 0 10px;">စာအုပ်တစ်အုပ်လုံးတွင် ထပ်ခါထပ်ခါ ပေါ်နေသော ခေါင်းစီး/စာမျက်နှာနံပါတ်များကို ရွေးချယ်ပြီး တစ်ချက်တည်း ဖယ်ရှားနိုင်ပါသည်။</p>
+    <div id="runningHeadsList" style="max-height:280px;overflow-y:auto;border:1px solid #e5e7eb;border-radius:8px;padding:8px;margin-bottom:12px;font-size:13px;">Loading...</div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button class="btn btn-primary" onclick="applySelectedRunningHeads()">Exclude Selected on All Pages</button>
+    </div>
+  </div>
+</div>
+
+<script>
+function openExportModal() {
+  document.getElementById('exportMenu').classList.remove('open');
+  if (!currentBook) return;
+  document.getElementById('expTitle').value = currentBook.title || '';
+  document.getElementById('expAuthor').value = currentBook.author || '';
+  document.getElementById('expCover').value = String(currentBook.cover_page || 0);
+  document.getElementById('expMetaStatus').textContent = '';
+  document.getElementById('exportModal').style.display = 'flex';
+}
+async function saveExportMeta() {
+  if (!currentBook) return false;
+  const payload = {
+    title: document.getElementById('expTitle').value.trim(),
+    author: document.getElementById('expAuthor').value.trim(),
+    cover_page: parseInt(document.getElementById('expCover').value || '0', 10),
+  };
+  const res = await fetch(`/api/books/${currentBook.id}/metadata`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
+  }).then(r => r.json());
+  if (res && res.id) {
+    currentBook = res;
+    if (typeof renderBookHeader === 'function') renderBookHeader();
+    const tEl = document.getElementById('bookTitle');
+    if (tEl) tEl.textContent = currentBook.title;
+    document.getElementById('expMetaStatus').textContent = 'Saved book metadata!';
+    return true;
+  }
+  return false;
+}
+async function saveAndExport(fmt) {
+  await saveExportMeta();
+  document.getElementById('exportModal').style.display = 'none';
+  exportBook(fmt);
+}
+async function runSmartCheckScan() {
+  if (!currentBook) return;
+  const st = document.getElementById('smartToolStatus');
+  st.textContent = 'Scanning all pages for OCR issues...';
+  const res = await fetch(`/api/books/${currentBook.id}/rescan-check`, { method: 'POST' }).then(r => r.json());
+  if (res && res.book) {
+    currentBook = res.book;
+    if (typeof renderAll === 'function') renderAll();
+    st.textContent = `Check scan done: ${res.flagged} page(s) flagged in Check tab.`;
+  }
+}
+async function runMyanmarNormalize() {
+  if (!currentBook) return;
+  const st = document.getElementById('smartToolStatus');
+  st.textContent = 'Normalizing Myanmar Unicode...';
+  const res = await fetch(`/api/books/${currentBook.id}/normalize-myanmar`, { method: 'POST' }).then(r => r.json());
+  if (res && res.book) {
+    currentBook = res.book;
+    if (typeof renderAll === 'function') renderAll();
+    st.textContent = `Normalized ${res.changed_blocks} block(s) to canonical Myanmar Unicode.`;
+  }
+}
+let _rhCandidates = [];
+async function openRunningHeadsModal() {
+  if (!currentBook) return;
+  document.getElementById('runningHeadsModal').style.display = 'flex';
+  const box = document.getElementById('runningHeadsList');
+  box.textContent = 'Scanning book headers and footers...';
+  const res = await fetch(`/api/books/${currentBook.id}/running-heads`).then(r => r.json());
+  _rhCandidates = res.candidates || [];
+  if (!_rhCandidates.length) {
+    box.innerHTML = '<div style="color:#666;padding:8px;">No repeating headers/footers detected yet (need 3+ OCR'd pages).</div>';
+    return;
+  }
+  box.innerHTML = _rhCandidates.map((c, i) => `
+    <label style="display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid #f1f5f9;cursor:pointer;">
+      <input type="checkbox" class="rh-cb" data-idx="${i}" ${c.already_excluded ? '' : 'checked'}>
+      <span style="flex:1;">${c.label.replace(/</g,'&lt;')}</span>
+      <span style="font-size:11px;color:#64748b;white-space:nowrap;">${c.position} · ${c.count} pages</span>
+    </label>
+  `).join('');
+}
+async function applySelectedRunningHeads() {
+  if (!currentBook) return;
+  const pats = [];
+  let exclNums = false;
+  document.querySelectorAll('.rh-cb:checked').forEach(cb => {
+    const item = _rhCandidates[parseInt(cb.dataset.idx, 10)];
+    if (!item) return;
+    if (item.is_page_num) exclNums = true;
+    else pats.push(item.pattern);
+  });
+  const res = await fetch(`/api/books/${currentBook.id}/apply-running-heads`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ patterns: pats, exclude_page_nums: exclNums })
+  }).then(r => r.json());
+  document.getElementById('runningHeadsModal').style.display = 'none';
+  if (res && res.book) {
+    currentBook = res.book;
+    if (typeof renderAll === 'function') renderAll();
+    document.getElementById('smartToolStatus').textContent = `Excluded ${res.excluded_blocks} header/footer block(s) across the book.`;
   }
 }
 </script>

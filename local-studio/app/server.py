@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import json
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 from pathlib import Path
 import threading
+from urllib.parse import parse_qs, quote, unquote, urlparse
 import webbrowser
-from urllib.parse import quote, urlparse
 
 from .book_store import BookManager
 from .exporters import (
@@ -44,7 +44,9 @@ def make_handler(manager: BookManager):
             if content_type.startswith("text/html"):
                 self.send_header("Cache-Control", "no-store")
             if filename:
-                ascii_fb = "".join(c if 32 <= ord(c) < 127 and c not in '"\\/' else "_" for c in filename)
+                ascii_fb = "".join(
+                    c if 32 <= ord(c) < 127 and c not in '"\\/' else "_" for c in filename
+                )
                 if not ascii_fb.strip("_."):
                     ascii_fb = "export" + (Path(filename).suffix or ".bin")
                 self.send_header(
@@ -105,15 +107,30 @@ def make_handler(manager: BookManager):
                 self._send_json(book)
                 return
 
-            if len(parts) == 5 and parts[0] == "api" and parts[1] == "books" and parts[3] in ("page-image", "thumb"):
-                book_id = parts[2]
+            # /api/books/<id>/image/<page_num> or /api/books/<id>/thumb/<page_num>
+            if (
+                len(parts) == 5
+                and parts[0] == "api"
+                and parts[1] == "books"
+                and parts[3] in ("image", "page-image", "thumb")
+            ):
+                book_id, kind = parts[2], parts[3]
                 try:
                     page_num = int(parts[4])
                 except ValueError:
                     self.send_error(400)
                     return
-                sub = "pages" if parts[3] == "page-image" else "thumbs"
-                img_path = manager.book_dir(book_id) / sub / f"page_{page_num:04d}.png"
+                book = manager.get_book(book_id)
+                if not book:
+                    self.send_error(404)
+                    return
+                idx = page_num - 1
+                if not (0 <= idx < len(book["pages"])):
+                    self.send_error(404)
+                    return
+                fname = book["pages"][idx]["image_file"]
+                sub = "pages" if kind in ("image", "page-image") else "thumbs"
+                img_path = manager.book_dir(book_id) / sub / fname
                 if not img_path.is_file():
                     self.send_error(404)
                     return
@@ -135,7 +152,7 @@ def make_handler(manager: BookManager):
                         f"{stem}.docx",
                     )
                 elif fmt == "epub":
-                    data = export_epub_bytes(book)
+                    data = export_epub_bytes(book, manager.book_dir(book_id) / "pages")
                     self._send_bytes(data, "application/epub+zip", f"{stem}.epub")
                 elif fmt == "html":
                     data = export_html(book).encode("utf-8")
@@ -146,6 +163,14 @@ def make_handler(manager: BookManager):
                 else:
                     data = export_text(book).encode("utf-8")
                     self._send_bytes(data, "text/plain; charset=utf-8", f"{stem}.txt")
+                return
+
+            if len(parts) == 4 and parts[0] == "api" and parts[1] == "books" and parts[3] == "running-heads":
+                res = manager.get_running_heads(parts[2])
+                if res is None:
+                    self._send_json({"error": "Book not found"}, status=404)
+                    return
+                self._send_json({"candidates": res})
                 return
 
             self.send_error(404)
@@ -171,13 +196,12 @@ def make_handler(manager: BookManager):
                 self._send_json({"ok": ok, "message": msg})
                 return
 
+            # Raw binary upload with ?filename=... (or X-Filename header)
             if path == "/api/books/upload":
-                filename = self.headers.get("X-Filename") or "document.pdf"
-                try:
-                    from urllib.parse import unquote
-                    filename = unquote(filename)
-                except Exception:
-                    pass
+                qs = parse_qs(parsed.query)
+                filename = unquote(
+                    (qs.get("filename") or [self.headers.get("X-Filename") or "book.pdf"])[0]
+                )
                 length = int(self.headers.get("Content-Length") or 0)
                 if length <= 0:
                     self._send_json({"error": "Empty upload"}, status=400)
@@ -185,54 +209,77 @@ def make_handler(manager: BookManager):
                 raw = self.rfile.read(length)
                 try:
                     book = manager.create_from_upload(filename, raw)
+                    self._send_json(book)
                 except Exception as exc:
-                    self._send_json({"error": str(exc)}, status=400)
-                    return
-                self._send_json(book, status=201)
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
                 return
 
+            # /api/books/<id>/pause | resume | exclude | unexclude | delete
             if len(parts) == 4 and parts[0] == "api" and parts[1] == "books":
                 book_id, action = parts[2], parts[3]
-                if action == "start":
+                if action == "pause":
+                    manager.pause_worker(book_id)
+                    self._send_json(manager.get_book(book_id) or {})
+                    return
+                if action in ("resume", "start"):
                     if not manager.get_remote_workers():
                         self._send_json({"error": "Colab / Remote GPU URL ကို အရင်ထည့်ပါ။"}, status=400)
                         return
                     manager.start_worker(book_id)
+                    self._send_json(manager.get_book(book_id) or {})
+                    return
+                if action in ("exclude", "exclude-all"):
+                    body = self._read_json_body()
+                    pat = body.get("pattern") or body.get("text") or ""
+                    self._send_json(manager.add_global_exclusion(book_id, pat) or {})
+                    return
+                if action in ("unexclude", "restore-all"):
+                    body = self._read_json_body()
+                    pat = body.get("pattern") or body.get("text") or ""
+                    self._send_json(manager.remove_global_exclusion(book_id, pat) or {})
+                    return
+                if action == "delete":
+                    manager.delete_book(book_id)
                     self._send_json({"ok": True})
                     return
-                if action == "pause":
-                    manager.pause_worker(book_id)
-                    self._send_json({"ok": True})
-                    return
-                if action == "exclude-all":
+                if action == "metadata":
                     body = self._read_json_body()
-                    res = manager.exclude_text_all_pages(book_id, body.get("text", ""))
-                    self._send_json(res or {"error": "Book not found"}, status=200 if res else 404)
+                    res = manager.update_book_metadata(
+                        book_id,
+                        title=body.get("title"),
+                        author=body.get("author"),
+                        cover_page=body.get("cover_page"),
+                    )
+                    self._send_json(res or {"error": "Not found"}, status=200 if res else 404)
                     return
-                if action == "restore-all":
+                if action == "normalize-myanmar":
+                    res = manager.normalize_book_unicode(book_id)
+                    self._send_json(res or {"error": "Not found"}, status=200 if res else 404)
+                    return
+                if action == "rescan-check":
+                    res = manager.rescan_book_quality(book_id)
+                    self._send_json(res or {"error": "Not found"}, status=200 if res else 404)
+                    return
+                if action == "apply-running-heads":
                     body = self._read_json_body()
-                    res = manager.restore_text_all_pages(book_id, body.get("text", ""))
-                    self._send_json(res or {"error": "Book not found"}, status=200 if res else 404)
+                    res = manager.apply_running_heads(
+                        book_id,
+                        patterns=body.get("patterns") or [],
+                        exclude_page_nums=bool(body.get("exclude_page_nums")),
+                    )
+                    self._send_json(res or {"error": "Not found"}, status=200 if res else 404)
                     return
 
+            # /api/books/<id>/pages/<num>/read_again | update
             if len(parts) == 6 and parts[0] == "api" and parts[1] == "books" and parts[3] == "pages":
                 book_id, page_num, action = parts[2], int(parts[4]), parts[5]
-                body = self._read_json_body()
-                if action == "mode":
-                    res = manager.set_page_mode(book_id, page_num, body.get("mode", "ocr"))
-                elif action == "edit":
-                    res = manager.edit_page_text(book_id, page_num, body.get("text", ""))
-                elif action == "toggle-block":
-                    res = manager.toggle_block_excluded(book_id, page_num, int(body.get("block_index", 0)))
-                elif action == "undo":
-                    res = manager.undo_page_edits(book_id, page_num)
-                elif action == "retry":
-                    res = manager.read_page_again(book_id, page_num)
-                else:
-                    self.send_error(404)
+                if action in ("read_again", "retry"):
+                    self._send_json(manager.read_page_again(book_id, page_num) or {})
                     return
-                self._send_json(res or {"error": "Not found"}, status=200 if res else 404)
-                return
+                if action == "update":
+                    body = self._read_json_body()
+                    self._send_json(manager.update_page(book_id, page_num, body) or {})
+                    return
 
             self.send_error(404)
 

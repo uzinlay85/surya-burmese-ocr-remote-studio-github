@@ -15,6 +15,13 @@ import uuid
 from PIL import Image
 
 from .surya_client import OCRBlock, ocr_image_via_llama
+from .myanmar_tools import (
+    check_page_quality,
+    detect_running_heads,
+    is_page_number_block,
+    normalize_myanmar_unicode,
+    scan_book_quality,
+)
 
 
 def get_app_data_dir() -> Path:
@@ -291,6 +298,9 @@ class BookManager:
                 )
                 elapsed = time.time() - t0
                 blocks = [b.to_dict() for b in blocks_obj]
+                for b in blocks:
+                    b["text"] = normalize_myanmar_unicode(b.get("text", ""))
+                    b["html"] = normalize_myanmar_unicode(b.get("html", ""))
                 with self._lock:
                     book = self._books[book_id]
                     page = book["pages"][page_num - 1]
@@ -299,7 +309,9 @@ class BookManager:
                     page["blocks"] = blocks
                     page["original_blocks"] = copy.deepcopy(blocks)
                     page["status"] = "done"
-                    page["needs_check"] = len(blocks) == 0
+                    needs, reasons = check_page_quality(page)
+                    page["needs_check"] = needs
+                    page["check_reasons"] = reasons
                     book["avg_sec_per_page"] = round(
                         0.7 * book.get("avg_sec_per_page", 6.5) + 0.3 * elapsed, 2
                     )
@@ -393,3 +405,81 @@ class BookManager:
             self._paused[book_id] = True
             self._books.pop(book_id, None)
         shutil.rmtree(self.book_dir(book_id), ignore_errors=True)
+
+    def update_book_metadata(
+        self, book_id: str, title: Optional[str] = None, author: Optional[str] = None, cover_page: Optional[int] = None
+    ) -> Optional[dict]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return None
+            if title is not None and title.strip():
+                book["title"] = title.strip()
+            if author is not None:
+                book["author"] = author.strip()
+            if cover_page is not None:
+                book["cover_page"] = int(cover_page)
+            self._save(book_id)
+            return self.get_book(book_id)
+
+    def normalize_book_unicode(self, book_id: str) -> Optional[dict]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return None
+            changed_blocks = 0
+            for p in book.get("pages", []):
+                for b in p.get("blocks", []):
+                    old_t = b.get("text", "")
+                    new_t = normalize_myanmar_unicode(old_t)
+                    new_h = normalize_myanmar_unicode(b.get("html", ""))
+                    if new_t != old_t or new_h != b.get("html", ""):
+                        b["text"] = new_t
+                        b["html"] = new_h
+                        changed_blocks += 1
+            self._save(book_id)
+            return {"ok": True, "changed_blocks": changed_blocks, "book": self.get_book(book_id)}
+
+    def rescan_book_quality(self, book_id: str) -> Optional[dict]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return None
+            stats = scan_book_quality(book)
+            self._save(book_id)
+            return {"ok": True, **stats, "book": self.get_book(book_id)}
+
+    def get_running_heads(self, book_id: str) -> Optional[List[dict]]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return None
+            return detect_running_heads(book)
+
+    def apply_running_heads(self, book_id: str, patterns: List[str], exclude_page_nums: bool = False) -> Optional[dict]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return None
+            existing = book.setdefault("left_out_patterns", [])
+            ex_lower = {x.strip().lower() for x in existing}
+            for pat in patterns:
+                p_clean = (pat or "").strip()
+                if p_clean and p_clean != "__PAGE_NUMBERS__" and p_clean.lower() not in ex_lower:
+                    existing.append(p_clean)
+                    ex_lower.add(p_clean.lower())
+            excluded_blocks = 0
+            for p in book.get("pages", []):
+                for b in p.get("blocks", []):
+                    if b.get("excluded"):
+                        continue
+                    txt = (b.get("text") or "").strip()
+                    low = txt.lower()
+                    if any(pat in low or low == pat for pat in ex_lower):
+                        b["excluded"] = True
+                        excluded_blocks += 1
+                    elif exclude_page_nums and is_page_number_block(txt, b.get("bbox")):
+                        b["excluded"] = True
+                        excluded_blocks += 1
+            self._save(book_id)
+            return {"ok": True, "excluded_blocks": excluded_blocks, "book": self.get_book(book_id)}
