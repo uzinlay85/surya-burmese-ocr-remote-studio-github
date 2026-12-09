@@ -1,0 +1,245 @@
+"""Exporters for Surya Burmese OCR Studio: DOCX (Pyidaungsu), EPUB 3, HTML, Markdown, Plain Text."""
+
+from __future__ import annotations
+
+import html
+import io
+import re
+
+_XML_BAD_RE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
+
+def _xml_clean(s: str) -> str:
+    return _XML_BAD_RE.sub('', s or '')
+from pathlib import Path
+from typing import Dict, List
+import zipfile
+from bs4 import BeautifulSoup
+
+
+def _active_blocks(page: dict) -> List[dict]:
+    if page.get("mode") == "skip":
+        return []
+    return [b for b in page.get("blocks", []) if not b.get("excluded")]
+
+
+def export_text(book: dict) -> str:
+    parts: List[str] = []
+    for p in book.get("pages", []):
+        if p.get("mode") == "skip":
+            continue
+        blocks = _active_blocks(p)
+        if not blocks:
+            continue
+        lines = [b.get("text", "").strip() for b in blocks if b.get("text", "").strip()]
+        if lines:
+            parts.append("\n\n".join(lines))
+    return "\n\n".join(parts)
+
+
+def export_markdown(book: dict) -> str:
+    parts: List[str] = [f"# {book.get('title', 'OCR Book')}"]
+    for p in book.get("pages", []):
+        if p.get("mode") == "skip":
+            continue
+        blocks = _active_blocks(p)
+        if not blocks:
+            continue
+        page_lines: List[str] = []
+        for b in blocks:
+            txt = b.get("text", "").strip()
+            if not txt:
+                continue
+            if b.get("kind") == "Heading":
+                page_lines.append(f"## {txt}")
+            else:
+                page_lines.append(txt)
+        if page_lines:
+            parts.append("\n\n".join(page_lines))
+    return "\n\n".join(parts) + "\n"
+
+
+def export_html(book: dict) -> str:
+    title = html.escape(book.get("title", "OCR Book"))
+    body_parts: List[str] = []
+    for p in book.get("pages", []):
+        if p.get("mode") == "skip":
+            continue
+        blocks = _active_blocks(p)
+        if not blocks:
+            continue
+        sec = [f'<section class="page" data-page="{p["page_num"]}">']
+        for b in blocks:
+            kind = b.get("kind", "Paragraph")
+            raw_html = b.get("html", "")
+            txt = html.escape(b.get("text", "").strip())
+            if "<table" in raw_html.lower():
+                sec.append(raw_html)
+            elif kind == "Heading":
+                sec.append(f"<h2>{txt}</h2>")
+            elif txt:
+                sec.append(f"<p>{txt.replace(chr(10), '<br/>')}</p>")
+        sec.append("</section>")
+        body_parts.append("\n".join(sec))
+
+    return f"""<!DOCTYPE html>
+<html lang="my">
+<head>
+<meta charset="utf-8"/>
+<title>{title}</title>
+<style>
+  body {{ font-family: "Pyidaungsu", "Noto Sans Myanmar", sans-serif; max-width: 780px; margin: 40px auto; line-height: 1.85; font-size: 16px; color: #1c1e21; padding: 0 20px; }}
+  h2 {{ margin-top: 1.6em; font-size: 1.25em; }}
+  table {{ border-collapse: collapse; width: 100%; margin: 1em 0; }}
+  th, td {{ border: 1px solid #bbb; padding: 6px 10px; text-align: left; }}
+  section.page {{ margin-bottom: 1.5em; }}
+</style>
+</head>
+<body>
+<h1>{title}</h1>
+{"".join(body_parts)}
+</body>
+</html>
+"""
+
+
+def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
+    """Export to Word (.docx) using Pyidaungsu font, native tables, and Picture-mode pages."""
+    from docx import Document
+    from docx.oxml.ns import qn
+    from docx.shared import Inches, Pt
+
+    doc = Document()
+    normal = doc.styles["Normal"]
+    normal.font.name = "Pyidaungsu"
+    normal.font.size = Pt(12)
+    rPr = normal.element.get_or_add_rPr()
+    rFonts = rPr.find(qn("w:rFonts"))
+    if rFonts is None:
+        from docx.oxml import OxmlElement
+
+        rFonts = OxmlElement("w:rFonts")
+        rPr.insert(0, rFonts)
+    for attr in ("w:ascii", "w:hAnsi", "w:cs", "w:eastAsia"):
+        rFonts.set(qn(attr), "Pyidaungsu")
+
+    doc.add_heading(_xml_clean(book.get("title", "OCR Book")), level=0)
+
+    for p in book.get("pages", []):
+        mode = p.get("mode", "ocr")
+        if mode == "skip":
+            continue
+        if mode == "picture":
+            img_path = pages_dir / p.get("image_file", "")
+            if img_path.is_file():
+                doc.add_picture(str(img_path), width=Inches(6.0))
+            continue
+
+        for b in _active_blocks(p):
+            kind = b.get("kind", "Paragraph")
+            raw_html = b.get("html", "")
+            txt = b.get("text", "").strip()
+            if "<table" in raw_html.lower():
+                soup = BeautifulSoup(raw_html, "html.parser")
+                tbl_el = soup.find("table")
+                if tbl_el:
+                    rows = tbl_el.find_all("tr")
+                    if rows:
+                        cols = max(len(r.find_all(["td", "th"])) for r in rows)
+                        if cols > 0:
+                            wtbl = doc.add_table(rows=len(rows), cols=cols)
+                            wtbl.style = "Table Grid"
+                            for ri, r in enumerate(rows):
+                                cells = r.find_all(["td", "th"])
+                                for ci, c in enumerate(cells[:cols]):
+                                    wtbl.cell(ri, ci).text = _xml_clean(c.get_text(" ", strip=True))
+                            continue
+            if not txt:
+                continue
+            if kind == "Heading":
+                h = doc.add_heading(_xml_clean(txt), level=2)
+                for run in h.runs:
+                    run.font.name = "Pyidaungsu"
+            else:
+                para = doc.add_paragraph(_xml_clean(txt))
+                for run in para.runs:
+                    run.font.name = "Pyidaungsu"
+                    run.font.size = Pt(12)
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def export_epub_bytes(book: dict) -> bytes:
+    """Pure-Python EPUB 3 exporter with Burmese UTF-8 XHTML and TOC."""
+    title = html.escape(book.get("title", "OCR Book"))
+    book_id = book.get("id", "surya-book")
+
+    sections: List[str] = []
+    for p in book.get("pages", []):
+        if p.get("mode") == "skip":
+            continue
+        blocks = _active_blocks(p)
+        if not blocks:
+            continue
+        items = []
+        for b in blocks:
+            raw_html = b.get("html", "")
+            txt = html.escape(b.get("text", "").strip())
+            if "<table" in raw_html.lower():
+                items.append(raw_html)
+            elif b.get("kind") == "Heading" and txt:
+                items.append(f"<h2>{txt}</h2>")
+            elif txt:
+                items.append(f"<p>{txt.replace(chr(10), '<br/>')}</p>")
+        if items:
+            sections.append("\n".join(items))
+
+    chapter_xhtml = f"""<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="my">
+<head><title>{title}</title><link rel="stylesheet" href="style.css"/></head>
+<body>
+<h1>{title}</h1>
+{"".join(sections)}
+</body>
+</html>
+"""
+    nav_xhtml = f"""<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head><title>Table of Contents</title></head>
+<body><nav epub:type="toc"><h1>Contents</h1><ol><li><a href="content.xhtml">{title}</a></li></ol></nav></body>
+</html>
+"""
+    content_opf = f"""<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="uid">urn:uuid:{book_id}</dc:identifier>
+    <dc:title>{title}</dc:title>
+    <dc:language>my</dc:language>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="content" href="content.xhtml" media-type="application/xhtml+xml"/>
+    <item id="css" href="style.css" media-type="text/css"/>
+  </manifest>
+  <spine><itemref idref="content"/></spine>
+</package>
+"""
+    container_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>
+"""
+    style_css = 'body { font-family: "Pyidaungsu", "Noto Sans Myanmar", serif; line-height: 1.8; }\nh1, h2 { font-weight: bold; }\n'
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
+        zf.writestr("META-INF/container.xml", container_xml, compress_type=zipfile.ZIP_DEFLATED)
+        zf.writestr("OEBPS/content.opf", content_opf, compress_type=zipfile.ZIP_DEFLATED)
+        zf.writestr("OEBPS/nav.xhtml", nav_xhtml, compress_type=zipfile.ZIP_DEFLATED)
+        zf.writestr("OEBPS/content.xhtml", chapter_xhtml, compress_type=zipfile.ZIP_DEFLATED)
+        zf.writestr("OEBPS/style.css", style_css, compress_type=zipfile.ZIP_DEFLATED)
+    return buf.getvalue()

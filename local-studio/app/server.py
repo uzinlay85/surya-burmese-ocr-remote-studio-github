@@ -1,0 +1,273 @@
+"""Ultra-lightweight Local Python GUI server for Surya Burmese OCR (Remote Colab/Kaggle T4 GPU)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import threading
+import webbrowser
+from urllib.parse import quote, urlparse
+
+from .book_store import BookManager
+from .exporters import (
+    export_docx_bytes,
+    export_epub_bytes,
+    export_html,
+    export_markdown,
+    export_text,
+)
+from .surya_client import check_llama_server
+
+STATIC_DIR = Path(__file__).parent / "static"
+
+
+def make_handler(manager: BookManager):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args) -> None:
+            pass
+
+        def _send_json(self, obj, status: int = 200) -> None:
+            data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _send_bytes(self, data: bytes, content_type: str, filename: str | None = None) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            if content_type.startswith("text/html"):
+                self.send_header("Cache-Control", "no-store")
+            if filename:
+                ascii_fb = "".join(c if 32 <= ord(c) < 127 and c not in '"\\/' else "_" for c in filename)
+                if not ascii_fb.strip("_."):
+                    ascii_fb = "export" + (Path(filename).suffix or ".bin")
+                self.send_header(
+                    "Content-Disposition",
+                    f'attachment; filename="{ascii_fb}"; filename*=UTF-8\'\'{quote(filename, safe="")}',
+                )
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _read_json_body(self) -> dict:
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length) if length > 0 else b"{}"
+            return json.loads(raw.decode("utf-8"))
+
+        def do_GET(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+
+            if path == "/" or path == "/index.html":
+                html_bytes = (STATIC_DIR / "index.html").read_bytes()
+                self._send_bytes(html_bytes, "text/html; charset=utf-8")
+                return
+
+            if path == "/api/health":
+                workers = manager.get_remote_workers()
+                online = 0
+                statuses = []
+                for w in workers:
+                    ok, msg = check_llama_server(w["url"], w.get("api_key", ""), timeout=3.0)
+                    if ok:
+                        online += 1
+                    statuses.append({"url": w["url"], "ok": ok, "message": msg})
+                self._send_json(
+                    {
+                        "ok": True,
+                        "llama_ready": online > 0,
+                        "workers_configured": len(workers),
+                        "workers_online": online,
+                        "workers": statuses,
+                    }
+                )
+                return
+
+            if path == "/api/remote/config":
+                self._send_json({"workers": manager.get_remote_workers()})
+                return
+
+            if path == "/api/books":
+                self._send_json({"books": manager.list_books()})
+                return
+
+            parts = [p for p in path.split("/") if p]
+            if len(parts) == 3 and parts[0] == "api" and parts[1] == "books":
+                book = manager.get_book(parts[2])
+                if not book:
+                    self._send_json({"error": "Book not found"}, status=404)
+                    return
+                self._send_json(book)
+                return
+
+            if len(parts) == 5 and parts[0] == "api" and parts[1] == "books" and parts[3] in ("page-image", "thumb"):
+                book_id = parts[2]
+                try:
+                    page_num = int(parts[4])
+                except ValueError:
+                    self.send_error(400)
+                    return
+                sub = "pages" if parts[3] == "page-image" else "thumbs"
+                img_path = manager.book_dir(book_id) / sub / f"page_{page_num:04d}.png"
+                if not img_path.is_file():
+                    self.send_error(404)
+                    return
+                self._send_bytes(img_path.read_bytes(), "image/png")
+                return
+
+            if len(parts) == 5 and parts[0] == "api" and parts[1] == "books" and parts[3] == "export":
+                book_id, fmt = parts[2], parts[4].lower()
+                book = manager.get_book(book_id)
+                if not book:
+                    self.send_error(404)
+                    return
+                stem = book["title"]
+                if fmt == "docx":
+                    data = export_docx_bytes(book, manager.book_dir(book_id) / "pages")
+                    self._send_bytes(
+                        data,
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        f"{stem}.docx",
+                    )
+                elif fmt == "epub":
+                    data = export_epub_bytes(book)
+                    self._send_bytes(data, "application/epub+zip", f"{stem}.epub")
+                elif fmt == "html":
+                    data = export_html(book).encode("utf-8")
+                    self._send_bytes(data, "text/html; charset=utf-8", f"{stem}.html")
+                elif fmt == "md":
+                    data = export_markdown(book).encode("utf-8")
+                    self._send_bytes(data, "text/markdown; charset=utf-8", f"{stem}.md")
+                else:
+                    data = export_text(book).encode("utf-8")
+                    self._send_bytes(data, "text/plain; charset=utf-8", f"{stem}.txt")
+                return
+
+            self.send_error(404)
+
+        def do_POST(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+            parts = [p for p in path.split("/") if p]
+
+            if path == "/api/remote/config":
+                body = self._read_json_body()
+                saved = manager.set_remote_workers(body.get("workers") or [])
+                results = []
+                for w in saved:
+                    ok, msg = check_llama_server(w["url"], w.get("api_key", ""), timeout=5.0)
+                    results.append({"url": w["url"], "ok": ok, "message": msg})
+                self._send_json({"workers": saved, "results": results})
+                return
+
+            if path == "/api/remote/test":
+                body = self._read_json_body()
+                ok, msg = check_llama_server(body.get("url", ""), body.get("api_key", ""), timeout=6.0)
+                self._send_json({"ok": ok, "message": msg})
+                return
+
+            if path == "/api/books/upload":
+                filename = self.headers.get("X-Filename") or "document.pdf"
+                try:
+                    from urllib.parse import unquote
+                    filename = unquote(filename)
+                except Exception:
+                    pass
+                length = int(self.headers.get("Content-Length") or 0)
+                if length <= 0:
+                    self._send_json({"error": "Empty upload"}, status=400)
+                    return
+                raw = self.rfile.read(length)
+                try:
+                    book = manager.create_from_upload(filename, raw)
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                    return
+                self._send_json(book, status=201)
+                return
+
+            if len(parts) == 4 and parts[0] == "api" and parts[1] == "books":
+                book_id, action = parts[2], parts[3]
+                if action == "start":
+                    if not manager.get_remote_workers():
+                        self._send_json({"error": "Colab / Remote GPU URL ကို အရင်ထည့်ပါ။"}, status=400)
+                        return
+                    manager.start_worker(book_id)
+                    self._send_json({"ok": True})
+                    return
+                if action == "pause":
+                    manager.pause_worker(book_id)
+                    self._send_json({"ok": True})
+                    return
+                if action == "exclude-all":
+                    body = self._read_json_body()
+                    res = manager.exclude_text_all_pages(book_id, body.get("text", ""))
+                    self._send_json(res or {"error": "Book not found"}, status=200 if res else 404)
+                    return
+                if action == "restore-all":
+                    body = self._read_json_body()
+                    res = manager.restore_text_all_pages(book_id, body.get("text", ""))
+                    self._send_json(res or {"error": "Book not found"}, status=200 if res else 404)
+                    return
+
+            if len(parts) == 6 and parts[0] == "api" and parts[1] == "books" and parts[3] == "pages":
+                book_id, page_num, action = parts[2], int(parts[4]), parts[5]
+                body = self._read_json_body()
+                if action == "mode":
+                    res = manager.set_page_mode(book_id, page_num, body.get("mode", "ocr"))
+                elif action == "edit":
+                    res = manager.edit_page_text(book_id, page_num, body.get("text", ""))
+                elif action == "toggle-block":
+                    res = manager.toggle_block_excluded(book_id, page_num, int(body.get("block_index", 0)))
+                elif action == "undo":
+                    res = manager.undo_page_edits(book_id, page_num)
+                elif action == "retry":
+                    res = manager.read_page_again(book_id, page_num)
+                else:
+                    self.send_error(404)
+                    return
+                self._send_json(res or {"error": "Not found"}, status=200 if res else 404)
+                return
+
+            self.send_error(404)
+
+        def do_DELETE(self) -> None:
+            parts = [p for p in urlparse(self.path).path.split("/") if p]
+            if len(parts) == 3 and parts[0] == "api" and parts[1] == "books":
+                ok = manager.delete_book(parts[2])
+                self._send_json({"ok": ok}, status=200 if ok else 404)
+                return
+            self.send_error(404)
+
+    return Handler
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Surya Burmese OCR Remote Studio (Lightweight Local GUI)")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8766)
+    parser.add_argument("--no-browser", action="store_true")
+    args = parser.parse_args()
+
+    manager = BookManager()
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(manager))
+    url = f"http://{args.host}:{args.port}"
+    print(f"Surya Remote OCR Studio running at {url}")
+    print("Zero local GPU/RAM load — connect your Colab/Kaggle T4 GPU Worker URL in the top bar!")
+    if not args.no_browser:
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

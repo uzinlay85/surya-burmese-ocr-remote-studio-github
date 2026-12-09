@@ -1,0 +1,21 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local runtime data & large binaries (never commit to GitHub)
+*.gguf
+*.pdf
+*.zip
+llama-server
+remote_config.json
+books/
+studio_books/
+output/

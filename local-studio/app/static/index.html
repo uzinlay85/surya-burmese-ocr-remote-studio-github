@@ -1,0 +1,1045 @@
+<!DOCTYPE html>
+<html lang="my">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Surya Burmese OCR Studio</title>
+<style>
+  :root {
+    --bg: #f5f6f8;
+    --surface: #ffffff;
+    --border: #e3e6ec;
+    --text: #1b1f24;
+    --muted: #656d76;
+    --accent: #0969da;
+    --accent-soft: #eaf2ff;
+    --green-bg: #dafbe1;
+    --green-fg: #116329;
+    --blue-bg: #ddf4ff;
+    --blue-fg: #0969da;
+    --gray-bg: #eef1f5;
+    --gray-fg: #57606a;
+    --danger-bg: #ffebe9;
+    --danger-fg: #cf222e;
+    --font-my: "Pyidaungsu", "Noto Sans Myanmar", "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: var(--font-my); background: var(--bg); color: var(--text);
+    height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+  }
+  /* Top Header */
+  header {
+    height: 54px; background: var(--surface); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; padding: 0 14px; gap: 14px; flex-shrink: 0;
+  }
+  .btn {
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 500;
+    font-family: inherit; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn:hover { background: #f2f4f7; }
+  .btn-primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn-primary:hover { background: #0757b8; }
+  .btn-danger { background: var(--danger-bg); color: var(--danger-fg); border-color: #ffcecb; }
+  .btn-danger:hover { background: #ffd8d5; }
+  .book-meta { display: flex; flex-direction: column; min-width: 180px; }
+  .book-title { font-weight: 700; font-size: 14px; }
+  .book-sub { font-size: 11px; color: var(--muted); }
+  .spacer { flex: 1; }
+  .prog-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 190px; }
+  .prog-label { font-size: 11px; color: var(--muted); }
+  .prog-bar { width: 190px; height: 5px; background: #e8ecf1; border-radius: 99px; overflow: hidden; }
+  .prog-fill { height: 100%; background: var(--accent); width: 0%; transition: width .25s; }
+  .engine-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 4px; }
+  .dot-ok { background: #1a7f37; }
+  .dot-err { background: #cf222e; }
+
+  /* Export dropdown */
+  .dropdown { position: relative; }
+  .dropdown-menu {
+    position: absolute; right: 0; top: 38px; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.12);
+    min-width: 210px; padding: 6px; display: none; z-index: 40;
+  }
+  .dropdown-menu.open { display: block; }
+  .dropdown-item {
+    display: block; width: 100%; text-align: left; border: none; background: transparent;
+    padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; font-family: inherit;
+  }
+  .dropdown-item:hover { background: var(--accent-soft); color: var(--accent); }
+
+  /* 4-Column Main Workspace (pdflah layout) */
+  .workspace {
+    flex: 1; display: grid; grid-template-columns: 225px 1fr 1fr 270px;
+    gap: 10px; padding: 10px; overflow: hidden;
+  }
+  .pane {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    display: flex; flex-direction: column; overflow: hidden; min-height: 0;
+  }
+  .pane-head {
+    padding: 10px 12px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0;
+  }
+  .pane-title { font-weight: 700; font-size: 13px; }
+
+  /* Col 1: Page rail */
+  .filter-pills { display: flex; gap: 5px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  .pill {
+    border: 1px solid var(--border); background: var(--surface); border-radius: 99px;
+    padding: 3px 9px; font-size: 11px; cursor: pointer; font-weight: 600; color: var(--muted);
+  }
+  .pill.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .page-list { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .page-card {
+    display: flex; gap: 9px; padding: 7px; border-radius: 9px; cursor: pointer;
+    border: 1px solid transparent; align-items: center;
+  }
+  .page-card:hover { background: #f6f8fa; }
+  .page-card.selected { background: var(--accent-soft); border-color: #b6d4fe; }
+  .thumb { width: 34px; height: 46px; object-fit: cover; border-radius: 4px; border: 1px solid var(--border); background: #fafafa; flex-shrink: 0; }
+  .pinfo { flex: 1; min-width: 0; }
+  .pinfo-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+  .pnum { font-weight: 700; font-size: 12px; }
+  .pstats { font-size: 11px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .badge { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 99px; }
+  .b-done { background: var(--green-bg); color: var(--green-fg); }
+  .b-reading { background: var(--blue-bg); color: var(--blue-fg); }
+  .b-wait { background: var(--gray-bg); color: var(--gray-fg); }
+  .b-err { background: var(--danger-bg); color: var(--danger-fg); }
+
+  /* Col 2: PDF Viewer with bbox overlays */
+  .pdf-scroll { flex: 1; overflow: auto; background: #eef1f5; padding: 14px; display: flex; justify-content: center; align-items: flex-start; }
+  .pdf-stage { position: relative; display: inline-block; box-shadow: 0 4px 16px rgba(0,0,0,.1); background: #fff; }
+  .pdf-stage img { display: block; max-width: none; }
+  .bbox-layer { position: absolute; inset: 0; }
+  .bbox {
+    position: absolute; border: 1.5px solid #2b7de9; background: rgba(43,125,233,.06);
+    cursor: pointer; transition: background .12s;
+  }
+  .bbox:hover { background: rgba(43,125,233,.18); }
+  .bbox.heading { border-color: #d1242f; background: rgba(209,36,47,.06); }
+  .bbox.excluded { border: 1.5px dashed #d4a72c; background: rgba(212,167,44,.12); }
+  .bbox.selected { border-width: 2.5px; background: rgba(9,105,218,.22); box-shadow: 0 0 0 2px rgba(9,105,218,.25); }
+  .bbox-tag {
+    position: absolute; left: -16px; top: -2px; font-size: 10px; font-weight: 700;
+    color: #0969da; background: rgba(255,255,255,.9); padding: 0 3px; border-radius: 3px;
+  }
+  .shortcut-bar {
+    font-size: 11px; color: var(--muted); padding: 6px 12px; border-top: 1px solid var(--border);
+    background: #fafbfc;
+  }
+
+  /* Col 3: Result pane */
+  .seg-tabs { display: flex; background: #eef1f5; border-radius: 8px; padding: 2px; gap: 2px; }
+  .seg-tab {
+    border: none; background: transparent; padding: 4px 10px; border-radius: 6px;
+    font-size: 12px; font-weight: 600; cursor: pointer; color: var(--muted); font-family: inherit;
+  }
+  .seg-tab.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .result-body { flex: 1; overflow-y: auto; padding: 16px 18px; line-height: 1.9; font-size: 15px; }
+  .res-block {
+    display: flex; gap: 10px; padding: 6px 8px; border-radius: 8px; cursor: pointer; margin-bottom: 6px;
+  }
+  .res-block:hover { background: #f6f8fa; }
+  .res-block.selected { background: var(--accent-soft); }
+  .res-block.excluded { opacity: .42; text-decoration: line-through; }
+  .res-num { width: 22px; text-align: right; font-size: 11px; color: var(--muted); padding-top: 4px; flex-shrink: 0; }
+  .res-content { flex: 1; min-width: 0; }
+  .res-heading { font-size: 19px; font-weight: 700; }
+  .res-content table { border-collapse: collapse; width: 100%; font-size: 13px; margin: 6px 0; }
+  .res-content th, .res-content td { border: 1px solid #cbd2d9; padding: 5px 8px; }
+  .res-content table.toc-table th, .res-content table.toc-table td { border: none; border-bottom: 1px solid #edf0f3; padding: 4px 8px; }
+  .res-content table.toc-table th { border-bottom: 1.5px solid #9aa4b2; font-weight: 700; }
+  .edit-area {
+    width: 100%; min-height: 70px; font-family: var(--font-my); font-size: 14px; line-height: 1.7;
+    padding: 8px; border: 1px solid var(--border); border-radius: 8px; resize: vertical;
+  }
+  .raw-html { width: 100%; height: 100%; font-family: Consolas, monospace; font-size: 12px; border: none; outline: none; resize: none; }
+
+  /* Col 4: Inspector */
+  .inspector-body { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 14px; }
+  .sec-label { font-size: 12px; font-weight: 700; color: var(--text); margin-bottom: 6px; }
+  .mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .mode-btn {
+    text-align: left; border: 1px solid var(--border); background: var(--surface);
+    border-radius: 9px; padding: 8px 9px; cursor: pointer; font-family: inherit;
+  }
+  .mode-btn.active { border: 2px solid var(--accent); background: var(--accent-soft); }
+  .mode-btn b { display: block; font-size: 12px; }
+  .mode-btn span { font-size: 10px; color: var(--muted); }
+  .block-preview {
+    background: #f6f8fa; border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px; font-size: 12px; max-height: 76px; overflow: hidden;
+  }
+  select.field {
+    width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; font-family: inherit; font-size: 13px;
+  }
+  .excl-chip {
+    display: flex; align-items: center; justify-content: space-between; background: #fff8c5;
+    border: 1px solid #eed87b; border-radius: 6px; padding: 4px 8px; font-size: 11px; margin-bottom: 4px;
+  }
+  .excl-chip button { border: none; background: transparent; cursor: pointer; font-weight: 700; }
+
+  /* Books Modal / Empty state */
+  .empty-state {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  }
+  .drop-zone {
+    border: 2px dashed #b6c2cf; border-radius: 16px; padding: 42px 54px; text-align: center;
+    background: var(--surface); cursor: pointer; max-width: 520px;
+  }
+  .drop-zone:hover { border-color: var(--accent); background: var(--accent-soft); }
+  .book-list-box { width: 520px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+  .book-row { display: flex; align-items: center; justify-content: space-between; padding: 8px; border-radius: 8px; cursor: pointer; }
+  .book-row:hover { background: #f6f8fa; }
+</style>
+</head>
+<body>
+<header>
+  <button class="btn" id="btnBooks">‹ Books</button>
+  <div class="book-meta">
+    <div class="book-title" id="hdrTitle">Surya Burmese OCR Studio</div>
+    <div class="book-sub" id="hdrSub">pndaza/surya-ocr-burmese-8bit-GGUF</div>
+  </div>
+  <span id="engineStatus" style="font-size:12px;color:var(--muted);">
+    <span class="engine-dot dot-err" id="engineDot"></span><span id="engineText">Checking llama-server…</span>
+  </span>
+  <div class="spacer"></div>
+  <div class="prog-wrap" id="progWrap" style="display:none;">
+    <div class="prog-label" id="progLabel">Reading 0 of 0</div>
+    <div class="prog-bar"><div class="prog-fill" id="progFill"></div></div>
+  </div>
+  <button class="btn" id="btnModels" onclick="openModelsModal()">Colab GPU URL</button>
+  <button class="btn" id="btnPause" style="display:none;">Pause</button>
+  <div class="dropdown" id="exportWrap" style="display:none;">
+    <button class="btn btn-primary" id="btnExport">Export ▾</button>
+    <div class="dropdown-menu" id="exportMenu">
+      <button class="dropdown-item" onclick="exportBook('docx')">Word (.docx — Pyidaungsu)</button>
+      <button class="dropdown-item" onclick="exportBook('epub')">EPUB E-Book (.epub)</button>
+      <button class="dropdown-item" onclick="exportBook('html')">HTML Document (.html)</button>
+      <button class="dropdown-item" onclick="exportBook('md')">Markdown (.md)</button>
+      <button class="dropdown-item" onclick="exportBook('txt')">Plain Text (.txt)</button>
+    </div>
+  </div>
+</header>
+
+<!-- Books Landing / Upload -->
+<div class="empty-state" id="booksView">
+  <div class="drop-zone" id="dropZone">
+    <h2 style="margin:0 0 8px 0;">PDF စာအုပ် သို့မဟုတ် ပုံ ထည့်သွင်းပါ</h2>
+    <p style="margin:0 0 16px 0;color:var(--muted);font-size:13px;">
+      Drag &amp; drop a scanned Burmese / Pāḷi / Nissaya PDF or PNG/JPG image here
+    </p>
+    <input type="file" id="fileInput" accept=".pdf,.png,.jpg,.jpeg,.webp" style="display:none;"/>
+    <button class="btn btn-primary" onclick="document.getElementById('fileInput').click()">Open PDF / Image…</button>
+  </div>
+  <div class="book-list-box" id="recentBooksBox" style="display:none;">
+    <div class="sec-label">Recent Books</div>
+    <div id="recentBooksList"></div>
+  </div>
+</div>
+
+<!-- 4-Column pdflah Workspace -->
+<div class="workspace" id="workspaceView" style="display:none;">
+  <!-- Column 1: Pages -->
+  <div class="pane">
+    <div class="filter-pills">
+      <button class="pill active" data-filter="all" onclick="setFilter('all')">All <span id="cntAll">0</span></button>
+      <button class="pill" data-filter="check" onclick="setFilter('check')">Check <span id="cntCheck">0</span></button>
+      <button class="pill" data-filter="edited" onclick="setFilter('edited')">Edited <span id="cntEdited">0</span></button>
+    </div>
+    <div class="page-list" id="pageList"></div>
+  </div>
+
+  <!-- Column 2: PDF Viewer -->
+  <div class="pane">
+    <div class="pane-head">
+      <span class="pane-title" id="pdfTitle">PDF · page 1</span>
+      <div style="display:flex;align-items:center;gap:10px;font-size:12px;">
+        <label style="cursor:pointer;"><input type="checkbox" id="chkBlocks" checked onchange="renderPdfOverlays()"/> Show blocks</label>
+        <button class="btn" style="padding:2px 7px;" onclick="setZoom(zoom - 0.15)">−</button>
+        <span id="zoomLabel">100%</span>
+        <button class="btn" style="padding:2px 7px;" onclick="setZoom(zoom + 0.15)">+</button>
+      </div>
+    </div>
+    <div class="pdf-scroll" id="pdfScroll">
+      <div class="pdf-stage" id="pdfStage">
+        <img id="pdfImg" src="" alt="Page"/>
+        <div class="bbox-layer" id="bboxLayer"></div>
+      </div>
+    </div>
+    <div class="shortcut-bar">↑↓ pages &nbsp;·&nbsp; Delete remove block &nbsp;·&nbsp; R read again &nbsp;·&nbsp; Ctrl+wheel zoom PDF</div>
+  </div>
+
+  <!-- Column 3: Result Pane -->
+  <div class="pane">
+    <div class="pane-head">
+      <div style="display:flex;align-items:center;gap:8px;"><span class="pane-title">Result</span><span id="saveState" style="font-size:11px;color:#116329;font-weight:600;"></span></div>
+      <div class="seg-tabs">
+        <button class="seg-tab active" data-tab="read" onclick="setResultTab('read')">Read</button>
+        <button class="seg-tab" data-tab="edit" onclick="setResultTab('edit')">Edit text</button>
+        <button class="seg-tab" data-tab="html" onclick="setResultTab('html')">HTML</button>
+      </div>
+    </div>
+    <div class="result-body" id="resultBody"></div>
+  </div>
+
+  <!-- Column 4: Inspector -->
+  <div class="pane">
+    <div class="pane-head">
+      <span class="pane-title" id="inspPageTitle">Page 1</span>
+      <span class="badge b-wait" id="inspBadge">Not read</span>
+    </div>
+    <div class="inspector-body">
+      <div>
+        <div class="sec-label">Convert this page as</div>
+        <div class="mode-grid">
+          <button class="mode-btn" data-mode="ocr" onclick="setPageMode('ocr')"><b>OCR</b><span>Read image</span></button>
+          <button class="mode-btn" data-mode="text_layer" onclick="setPageMode('text_layer')"><b>Text layer</b><span>PDF's text</span></button>
+          <button class="mode-btn" data-mode="picture" onclick="setPageMode('picture')"><b>Picture</b><span>Keep image</span></button>
+          <button class="mode-btn" data-mode="skip" onclick="setPageMode('skip')"><b>Skip</b><span>Leave out</span></button>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        <button class="btn" style="justify-content:center;" onclick="readPageAgain()">Read page again</button>
+        <div style="font-size:11px;color:var(--muted);">Alternates image resolution if a page needs a cleaner retry.</div>
+        <button class="btn" style="border:none;color:var(--accent);padding:4px 0;justify-content:flex-start;" onclick="undoPageEdits()">Undo my edits on this page</button>
+      </div>
+
+      <div id="blockInspector" style="display:none;border-top:1px solid var(--border);padding-top:12px;">
+        <div class="sec-label" id="blkTitle">Block 1</div>
+        <div class="block-preview" id="blkPreview"></div>
+        <div style="margin:10px 0;">
+          <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Kind</div>
+          <select class="field" id="blkKind" onchange="updateSelectedBlockKind(this.value)">
+            <option>Paragraph</option>
+            <option>Heading</option>
+            <option>Table</option>
+            <option>Page Header</option>
+            <option>Page Footer</option>
+            <option>Footnote</option>
+          </select>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <button class="btn" style="justify-content:center;" onclick="formatSelectedAsToc()">Format as TOC Table (မာတိကာဇယား)</button>
+          <button class="btn" id="btnToggleExcl" style="justify-content:center;" onclick="toggleSelectedBlockExcluded()">Leave out of this page</button>
+          <button class="btn btn-danger" style="justify-content:center;" onclick="removeBlockFromAllPages()">Remove from all pages</button>
+        </div>
+      </div>
+
+      <div style="border-top:1px solid var(--border);padding-top:12px;">
+        <div class="sec-label">Left out on every page</div>
+        <div id="globalExclList" style="font-size:11px;color:var(--muted);">Nothing yet. Use "Remove from all pages" on a running header or page number.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- Models Backup / Restore & Custom Folder Modal -->
+<div id="modelsModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:60;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:12px;width:580px;max-width:94vw;padding:22px 24px;box-shadow:0 16px 40px rgba(0,0,0,.22);">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <h3 style="margin:0;font-size:17px;">Colab / Kaggle Remote T4 GPU ချိတ်ဆက်ရန်</h3>
+      <button class="btn" onclick="closeModelsModal()">Close</button>
+    </div>
+    <p style="font-size:12.5px;color:#555;margin:0 0 14px;line-height:1.5;">
+      Colab (သို့) Kaggle တွင် <b>Surya_Colab_GPU_Worker.ipynb</b> ကို Run ပြီး ထွက်လာသည့် <b>Remote GPU URL</b> နှင့် <b>API Key</b> ကို ထည့်ပါ။ URL ၂ ခု ထည့်ပါက <b>2× အမြန်နှုန်း</b> ဖြင့် စာမျက်နှာ ၂ မျက်နှာ ပြိုင်ဖတ်ပေးပါမည်။
+    </p>
+    <div style="border:1px solid #e5e7eb;border-radius:8px;padding:12px;margin-bottom:10px;background:#f9fafb;">
+      <div style="font-weight:600;font-size:13px;margin-bottom:6px;">Worker 1 (Colab / Kaggle T4)</div>
+      <input id="w1Url" type="text" placeholder="https://xxxx.trycloudflare.com" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;margin-bottom:6px;font-size:13px;box-sizing:border-box;">
+      <input id="w1Key" type="text" placeholder="API Key (surya-...)" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;">
+    </div>
+    <div style="border:1px solid #e5e7eb;border-radius:8px;padding:12px;margin-bottom:12px;background:#f9fafb;">
+      <div style="font-weight:600;font-size:13px;margin-bottom:6px;">Worker 2 (Optional — 2× Speed အတွက် ဒုတိယ Colab/Kaggle)</div>
+      <input id="w2Url" type="text" placeholder="https://yyyy.trycloudflare.com (မထည့်လည်း ရပါသည်)" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;margin-bottom:6px;font-size:13px;box-sizing:border-box;">
+      <input id="w2Key" type="text" placeholder="API Key 2 (Optional)" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;">
+    </div>
+    <div id="remoteTestResult" style="font-size:12.5px;margin-bottom:12px;min-height:18px;color:#334155;"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;">
+      <button class="btn" onclick="testRemoteWorkers()">Test Connection</button>
+      <button class="btn primary" onclick="saveRemoteWorkers()">Save &amp; Connect</button>
+    </div>
+  </div>
+</div>
+
+<script>
+
+async function openModelsModal() {
+  document.getElementById('modelsModal').style.display = 'flex';
+  document.getElementById('modelsMsg').textContent = '';
+  const info = await api('/api/models/info');
+  document.getElementById('inpModelsDir').value = info.models_dir || '';
+  document.getElementById('modelsFileList').innerHTML = info.files.map(f =>
+    `<div>${f.exists ? '✅' : '❌'} <b>${esc(f.name)}</b> — ${f.exists ? f.size_mb + ' MB' : 'Not found'}</div>`
+  ).join('') + `<div style="margin-top:4px;">${info.llama_installed ? '✅' : '❌'} <b>llama-server.exe</b></div>`;
+}
+function closeModelsModal() {
+  document.getElementById('modelsModal').style.display = 'none';
+}
+async function saveModelsDir() {
+  const path = document.getElementById('inpModelsDir').value.trim();
+  document.getElementById('modelsMsg').textContent = 'Saving…';
+  try {
+    const res = await api('/api/models/set_dir', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path })
+    });
+    document.getElementById('modelsMsg').textContent = '✓ Saved folder: ' + res.models_dir;
+    openModelsModal();
+  } catch (e) { document.getElementById('modelsMsg').textContent = 'Error: ' + e.message; }
+}
+async function runModelBackup() {
+  const path = document.getElementById('inpBackupDir').value.trim();
+  const include_runtime = document.getElementById('chkIncludeRuntime').checked;
+  document.getElementById('modelsMsg').textContent = 'Copying models to backup folder…';
+  try {
+    const res = await api('/api/models/backup', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path, include_runtime })
+    });
+    document.getElementById('modelsMsg').textContent = `✓ Backed up ${res.copied_mb} MB successfully!`;
+  } catch (e) { document.getElementById('modelsMsg').textContent = 'Error: ' + e.message; }
+}
+async function runModelRestore() {
+  const path = document.getElementById('inpBackupDir').value.trim();
+  document.getElementById('modelsMsg').textContent = 'Restoring models from backup folder…';
+  try {
+    const res = await api('/api/models/restore', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path })
+    });
+    document.getElementById('modelsMsg').textContent = `✓ Restored ${res.copied_mb} MB! Restart app to load.`;
+    openModelsModal();
+  } catch (e) { document.getElementById('modelsMsg').textContent = 'Error: ' + e.message; }
+}
+
+let currentBook = null;
+let currentPageNum = 1;
+let selectedBlockIdx = null;
+let pageFilter = 'all';
+let resultTab = 'read';
+let zoom = 0.72;
+let pollTimer = null;
+let autoSaveTimer = null;
+let dirtyBlocks = false;
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, opts);
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+async function checkHealth() {
+  try {
+    const h = await api('/api/health');
+    document.getElementById('engineDot').className = 'engine-dot ' + (h.llama_ready ? 'dot-ok' : 'dot-err');
+    document.getElementById('engineText').textContent = h.llama_ready ? `Remote T4 GPU Ready (${h.workers_online}x)` : (h.workers_configured ? 'Remote GPU Offline — Click Colab GPU URL' : 'Click Colab GPU URL to Connect');
+  } catch {
+    document.getElementById('engineDot').className = 'engine-dot dot-err';
+    document.getElementById('engineText').textContent = 'Server offline';
+  }
+}
+
+async function loadBooksList() {
+  const data = await api('/api/books');
+  const box = document.getElementById('recentBooksBox');
+  const list = document.getElementById('recentBooksList');
+  if (!data.books.length) { box.style.display = 'none'; return; }
+  box.style.display = 'block';
+  list.innerHTML = data.books.map(b => `
+    <div class="book-row" onclick="openBook('${b.id}')">
+      <div><b>${esc(b.title)}</b><div style="font-size:11px;color:var(--muted);">${b.done_count} / ${b.page_count} pages done</div></div>
+      <button class="btn btn-danger" onclick="event.stopPropagation(); deleteBook('${b.id}')">Delete</button>
+    </div>
+  `).join('');
+}
+
+async function deleteBook(id) {
+  await api(`/api/books/${id}/delete`, { method: 'POST' });
+  loadBooksList();
+}
+
+async function openBook(id) {
+  currentBook = await api(`/api/books/${id}`);
+  currentPageNum = 1;
+  selectedBlockIdx = null;
+  showWorkspace(true);
+  renderAll();
+  startPolling();
+}
+
+function showWorkspace(yes) {
+  document.getElementById('booksView').style.display = yes ? 'none' : 'flex';
+  document.getElementById('workspaceView').style.display = yes ? 'grid' : 'none';
+  document.getElementById('progWrap').style.display = yes ? 'flex' : 'none';
+  document.getElementById('btnPause').style.display = yes ? 'inline-flex' : 'none';
+  document.getElementById('exportWrap').style.display = yes ? 'block' : 'none';
+  if (!yes) {
+    if (pollTimer) clearInterval(pollTimer);
+    document.getElementById('hdrTitle').textContent = 'Surya Burmese OCR Studio';
+    document.getElementById('hdrSub').textContent = 'pndaza/surya-ocr-burmese-8bit-GGUF';
+    loadBooksList();
+  }
+}
+
+function startPolling() {
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = setInterval(async () => {
+    if (!currentBook) return;
+    const fresh = await api(`/api/books/${currentBook.id}`);
+    const prevPage = getPage();
+    currentBook = fresh;
+    renderHeader();
+    renderPageList();
+    const nowPage = getPage();
+    if (!dirtyBlocks && resultTab !== 'edit' && prevPage && nowPage && (prevPage.status !== nowPage.status || prevPage.blocks.length !== nowPage.blocks.length)) {
+      renderCurrentPage();
+    }
+  }, 1800);
+}
+
+function getPage() {
+  if (!currentBook) return null;
+  return currentBook.pages[currentPageNum - 1] || null;
+}
+
+function renderAll() {
+  renderHeader();
+  renderPageList();
+  renderCurrentPage();
+}
+
+function renderHeader() {
+  if (!currentBook) return;
+  const pages = currentBook.pages;
+  const done = pages.filter(p => p.status === 'done').length;
+  const remaining = pages.filter(p => p.status === 'not_read' || p.status === 'reading').length;
+  const pct = pages.length ? Math.round((done / pages.length) * 100) : 0;
+  const etaMin = Math.ceil((remaining * (currentBook.avg_sec_per_page || 6.5)) / 60);
+
+  document.getElementById('hdrTitle').textContent = currentBook.title;
+  document.getElementById('hdrSub').textContent = `${pages.length} pages · read with Surya Burmese OCR`;
+  document.getElementById('progLabel').textContent =
+    remaining > 0 ? `Reading ${done} of ${pages.length} · about ${etaMin} min left` : `Completed ${done} of ${pages.length}`;
+  document.getElementById('progFill').style.width = `${pct}%`;
+  document.getElementById('btnPause').textContent = currentBook.paused ? 'Resume' : 'Pause';
+}
+
+function renderPageList() {
+  if (!currentBook) return;
+  const pages = currentBook.pages;
+  document.getElementById('cntAll').textContent = pages.length;
+  document.getElementById('cntCheck').textContent = pages.filter(p => p.needs_check || p.status === 'error').length;
+  document.getElementById('cntEdited').textContent = pages.filter(p => p.edited).length;
+
+  const filtered = pages.filter(p => {
+    if (pageFilter === 'check') return p.needs_check || p.status === 'error';
+    if (pageFilter === 'edited') return p.edited;
+    return true;
+  });
+
+  const el = document.getElementById('pageList');
+  el.innerHTML = filtered.map(p => {
+    const active = p.page_num === currentPageNum ? 'selected' : '';
+    const bClass = p.status === 'done' ? 'b-done' : p.status === 'reading' ? 'b-reading' : p.status === 'error' ? 'b-err' : 'b-wait';
+    const bLabel = p.status === 'done' ? 'Done' : p.status === 'reading' ? 'Reading…' : p.status === 'error' ? 'Error' : 'Not read';
+    const leftOut = (p.blocks || []).filter(b => b.excluded).length;
+    const sub = p.edited ? 'Edited by you' : p.status === 'done' ? `${p.blocks.length} blocks${leftOut ? ` · ${leftOut} left out` : ''}` : p.status === 'reading' ? 'Reading now' : 'Not read yet';
+    return `
+      <div class="page-card ${active}" onclick="selectPage(${p.page_num})">
+        <img class="thumb" src="/api/books/${currentBook.id}/thumb/${p.page_num}" loading="lazy"/>
+        <div class="pinfo">
+          <div class="pinfo-top"><span class="pnum">Page ${p.page_num}</span><span class="badge ${bClass}">${bLabel}</span></div>
+          <div class="pstats">${esc(sub)}</div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function selectPage(num) {
+  currentPageNum = num;
+  selectedBlockIdx = null;
+  renderPageList();
+  renderCurrentPage();
+}
+
+function renderCurrentPage() {
+  const page = getPage();
+  if (!page) return;
+  document.getElementById('pdfTitle').textContent = `PDF · page ${page.page_num}`;
+  const img = document.getElementById('pdfImg');
+  const src = `/api/books/${currentBook.id}/image/${page.page_num}`;
+  if (!img.src.endsWith(src)) {
+    img.onload = () => { applyZoom(); renderPdfOverlays(); };
+    img.src = src;
+  } else {
+    applyZoom();
+    renderPdfOverlays();
+  }
+  renderResult();
+  renderInspector();
+}
+
+function setZoom(z) {
+  zoom = Math.max(0.3, Math.min(2.2, z));
+  applyZoom();
+}
+
+function applyZoom() {
+  const img = document.getElementById('pdfImg');
+  if (img.naturalWidth) {
+    img.style.width = Math.round(img.naturalWidth * zoom) + 'px';
+  }
+  document.getElementById('zoomLabel').textContent = Math.round(zoom * 100) + '%';
+}
+
+function renderPdfOverlays() {
+  const layer = document.getElementById('bboxLayer');
+  const page = getPage();
+  if (!page || !document.getElementById('chkBlocks').checked) { layer.innerHTML = ''; return; }
+  layer.innerHTML = (page.blocks || []).map((b, i) => {
+    const [x0, y0, x1, y1] = b.bbox || [0, 0, 1000, 1000];
+    const cls = ['bbox'];
+    if (b.kind === 'Heading') cls.push('heading');
+    if (b.excluded) cls.push('excluded');
+    if (selectedBlockIdx === i) cls.push('selected');
+    return `<div class="${cls.join(' ')}" style="left:${x0/10}%;top:${y0/10}%;width:${(x1-x0)/10}%;height:${(y1-y0)/10}%;"
+      onclick="selectBlock(${i})"><span class="bbox-tag">${b.index}</span></div>`;
+  }).join('');
+}
+
+function selectBlock(idx) {
+  selectedBlockIdx = idx;
+  renderPdfOverlays();
+  renderResult();
+  renderInspector();
+}
+
+async function setResultTab(tab) {
+  if (dirtyBlocks) await flushAutoSave();
+  resultTab = tab;
+  document.querySelectorAll('.seg-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  renderResult();
+}
+
+function renderResult() {
+  const page = getPage();
+  const body = document.getElementById('resultBody');
+  if (!page) return;
+  if (page.status === 'reading') {
+    body.innerHTML = `<div style="color:var(--muted);">Reading page ${page.page_num} with Surya Burmese OCR…</div>`;
+    return;
+  }
+  if (page.status === 'error') {
+    body.innerHTML = `<div style="color:var(--danger-fg);"><b>OCR Error:</b> ${esc(page.error)}</div>`;
+    return;
+  }
+  if (page.mode === 'skip') {
+    body.innerHTML = `<div style="color:var(--muted);">This page is skipped and left out of exports.</div>`;
+    return;
+  }
+  if (page.mode === 'picture') {
+    body.innerHTML = `<div style="color:var(--muted);">This page will be exported as a picture.</div>`;
+    return;
+  }
+  if (resultTab === 'html') {
+    body.innerHTML = `<textarea class="raw-html" readonly>${esc(page.raw_html || '')}</textarea>`;
+    return;
+  }
+  if (resultTab === 'edit') {
+    body.innerHTML = (page.blocks || []).map((b, i) => `
+      <div style="margin-bottom:10px;">
+        <div style="font-size:11px;color:var(--muted);margin-bottom:3px;">Block ${b.index} · ${b.kind}${b.excluded ? ' (left out)' : ''}</div>
+        <textarea class="edit-area" oninput="onBlockTextInput(${i}, this.value)" onblur="flushAutoSave()">${esc(b.text)}</textarea>
+      </div>
+    `).join('') || '<div style="color:var(--muted);">No text blocks yet.</div>';
+    return;
+  }
+  body.innerHTML = (page.blocks || []).map((b, i) => {
+    const cls = ['res-block'];
+    if (selectedBlockIdx === i) cls.push('selected');
+    if (b.excluded) cls.push('excluded');
+    const hasTable = (b.html || '').toLowerCase().includes('<table');
+    const alignStyle = b.align === 'center' ? 'text-align:center;' : '';
+    const content = hasTable
+      ? b.html
+      : `<div class="${b.kind === 'Heading' ? 'res-heading' : ''}" style="${alignStyle}">${esc(b.text).replace(/\n/g, '<br/>')}</div>`;
+    return `<div class="${cls.join(' ')}" onclick="selectBlock(${i})">
+      <div class="res-num">${b.index}</div>
+      <div class="res-content">${content}</div>
+    </div>`;
+  }).join('') || '<div style="color:var(--muted);">Waiting for OCR…</div>';
+}
+
+function renderInspector() {
+  const page = getPage();
+  if (!page) return;
+  document.getElementById('inspPageTitle').textContent = `Page ${page.page_num}`;
+  const b = document.getElementById('inspBadge');
+  b.className = 'badge ' + (page.status === 'done' ? 'b-done' : page.status === 'reading' ? 'b-reading' : 'b-wait');
+  b.textContent = page.status === 'done' ? 'Done' : page.status === 'reading' ? 'Reading…' : 'Not read';
+
+  document.querySelectorAll('.mode-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.mode === page.mode));
+
+  const blkBox = document.getElementById('blockInspector');
+  const blk = selectedBlockIdx !== null ? (page.blocks || [])[selectedBlockIdx] : null;
+  if (blk) {
+    blkBox.style.display = 'block';
+    document.getElementById('blkTitle').textContent = `Block ${blk.index}`;
+    document.getElementById('blkPreview').textContent = blk.text || '(empty)';
+    document.getElementById('blkKind').value = blk.kind;
+    document.getElementById('btnToggleExcl').textContent = blk.excluded ? 'Put back on this page' : 'Leave out of this page';
+  } else {
+    blkBox.style.display = 'none';
+  }
+
+  const gList = document.getElementById('globalExclList');
+  const pats = currentBook.left_out_patterns || [];
+  gList.innerHTML = pats.length
+    ? pats.map(p => `<div class="excl-chip"><span>${esc(p)}</span><button onclick="unexcludePattern('${escAttr(p)}')">×</button></div>`).join('')
+    : 'Nothing yet. Use "Remove from all pages" on a running header or page number.';
+}
+
+async function saveBlocks() {
+  const page = getPage();
+  currentBook = await api(`/api/books/${currentBook.id}/pages/${page.page_num}/update`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ blocks: page.blocks })
+  });
+  renderAll();
+}
+
+function rebuildTableHtmlFromText(blk) {
+  const lines = (blk.text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (!lines.length) return;
+  const rows = lines.map(line => {
+    if (line.includes('\t')) return line.split('\t').map(c => c.trim());
+    const m = line.match(/^([၀-၉0-9]+[။\.\)])\s*(.+?)\s+([၀-၉0-9]{1,4})$/);
+    if (m) return [m[1].trim(), m[2].trim(), m[3].trim()];
+    const m2 = line.match(/^([၀-၉0-9]+[။\.\)])\s*(.+)$/);
+    if (m2) return [m2[1].trim(), m2[2].trim(), ''];
+    return ['', line, ''];
+  });
+  const hasHeader = rows[0] && rows[0].join(' ').includes('စဉ်') && rows[0].join(' ').includes('စာမျက်နှာ');
+  let thead = '';
+  let bodyRows = rows;
+  if (hasHeader) {
+    thead = `<thead><tr><th style="width:56px;">${esc(rows[0][0] || 'စဉ်')}</th><th>${esc(rows[0][1] || 'အကြောင်းအရာ')}</th><th style="width:84px;text-align:right;">${esc(rows[0][2] || 'စာမျက်နှာ')}</th></tr></thead>`;
+    bodyRows = rows.slice(1);
+  }
+  const tbody = bodyRows.map(r => {
+    const c0 = r[0] || '', c1 = r[1] || '', c2 = r[2] || '';
+    return `<tr><td style="white-space:nowrap;vertical-align:top;">${esc(c0)}</td><td>${esc(c1)}</td><td style="text-align:right;white-space:nowrap;vertical-align:top;">${esc(c2)}</td></tr>`;
+  }).join('');
+  blk.html = `<table class="toc-table">${thead}<tbody>${tbody}</tbody></table>`;
+}
+
+function setSaveBadge(txt, isSaving = false) {
+  const el = document.getElementById('saveState');
+  if (!el) return;
+  el.style.color = isSaving ? '#656d76' : '#116329';
+  el.textContent = txt;
+}
+
+function onBlockTextInput(i, newText) {
+  const page = getPage();
+  if (!page || !page.blocks[i]) return;
+  const blk = page.blocks[i];
+  blk.text = newText;
+  if (blk.kind === 'Table' || (blk.html || '').toLowerCase().includes('<table')) {
+    rebuildTableHtmlFromText(blk);
+  }
+  dirtyBlocks = true;
+  setSaveBadge('Saving…', true);
+  if (autoSaveTimer) clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(() => flushAutoSave(), 500);
+}
+
+async function flushAutoSave() {
+  if (!dirtyBlocks || !currentBook) return;
+  if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null; }
+  dirtyBlocks = false;
+  const page = getPage();
+  if (!page) return;
+  try {
+    currentBook = await api(`/api/books/${currentBook.id}/pages/${page.page_num}/update`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ blocks: page.blocks })
+    });
+    setSaveBadge('✓ Auto-saved');
+    renderPageList();
+  } catch (e) {
+    setSaveBadge('Save failed', true);
+  }
+}
+
+async function updateSelectedBlockKind(kind) {
+  const page = getPage();
+  if (selectedBlockIdx === null) return;
+  page.blocks[selectedBlockIdx].kind = kind;
+  await saveBlocks();
+}
+
+function toMyanmarDigits(n) {
+  return String(n).replace(/[0-9]/g, d => '၀၁၂၃၄၅၆၇၈၉'[Number(d)]);
+}
+function fromMyanmarDigits(s) {
+  return Number(String(s).replace(/[၀-၉]/g, ch => String('၀၁၂၃၄၅၆၇၈၉'.indexOf(ch))));
+}
+
+async function formatSelectedAsToc() {
+  const page = getPage();
+  if (selectedBlockIdx === null) return;
+  const blk = page.blocks[selectedBlockIdx];
+  const flat = (blk.text || '').replace(/\s+/g, ' ').trim();
+  let rows = [];
+  let firstIdx = -1;
+
+  // Pattern A: "၅၅။ <title> ၄၇၃"
+  const reA = /([၀-၉0-9]+[။\.\)])\s*(.+?)\s+([၀-၉0-9]{1,4})(?=\s+[၀-၉0-9]+[။\.\)]|\s*$)/g;
+  let m;
+  while ((m = reA.exec(flat)) !== null) {
+    if (firstIdx < 0) firstIdx = m.index;
+    rows.push([m[1].trim(), m[2].trim(), m[3].trim()]);
+  }
+
+  // Pattern B: "<title> ၁၈၁။ <title> ၁၈၉။ ..." (when item numbers were dropped and ။ landed on page numbers)
+  if (rows.length < 2) {
+    rows = [];
+    let body = flat;
+    let prefixLen = 0;
+    const hdrMatch = flat.match(/^(.*?စာမျက်နှာ)\s+/);
+    if (hdrMatch) {
+      prefixLen = hdrMatch[1].length;
+      body = flat.slice(hdrMatch[0].length);
+    }
+    firstIdx = prefixLen;
+    let startNum = 1;
+    const leadNum = body.match(/^([၀-၉0-9]+)[။\.\)]\s*/);
+    if (leadNum) {
+      startNum = fromMyanmarDigits(leadNum[1]) || 1;
+      body = body.slice(leadNum[0].length);
+    }
+    const reB = /(.+?)\s+([၀-၉0-9]{1,4})[။\.]?(?=\s+[^\s]|\s*$)/g;
+    const chunks = body.split(/(?<=[၀-၉0-9])[။](?:\s+|$)/).map(s => s.trim()).filter(Boolean);
+    if (chunks.length >= 2) {
+      let curNum = startNum;
+      let pendingNum = null;
+      chunks.forEach(ch => {
+        // Bare number chunk (e.g. "၂၁", "၂၄") is the item number for the NEXT row, not a row itself!
+        if (/^[၀-၉0-9]{1,3}$/.test(ch)) {
+          pendingNum = ch + '။';
+          const parsed = fromMyanmarDigits(ch);
+          if (parsed > 0) curNum = parsed;
+          return;
+        }
+        const numStr = pendingNum || (toMyanmarDigits(curNum) + '။');
+        pendingNum = null;
+        curNum += 1;
+        const pm = ch.match(/^(.+?)\s+([၀-၉0-9]{1,4})$/);
+        if (pm) rows.push([numStr, pm[1].trim(), pm[2].trim()]);
+        else rows.push([numStr, ch, '']);
+      });
+    }
+  }
+
+  if (rows.length < 2) { alert('No numbered TOC rows detected in this block.'); return; }
+  const prefix = flat.slice(0, firstIdx).trim();
+  let thead = '';
+  if (prefix.includes('စဉ်') && prefix.includes('စာမျက်နှာ')) {
+    const mid = prefix.replace('စဉ်', '').replace('စာမျက်နှာ', '').trim() || 'အကြောင်းအရာ';
+    thead = `<thead><tr><th style="width:56px;">စဉ်</th><th>${esc(mid)}</th><th style="width:84px;text-align:right;">စာမျက်နှာ</th></tr></thead>`;
+  }
+  const tbody = rows.map(r => `<tr><td style="white-space:nowrap;vertical-align:top;">${esc(r[0])}</td><td>${esc(r[1])}</td><td style="text-align:right;white-space:nowrap;vertical-align:top;">${esc(r[2])}</td></tr>`).join('');
+  blk.kind = 'Table';
+  blk.html = `<table class="toc-table">${thead}<tbody>${tbody}</tbody></table>`;
+  blk.text = rows.map(r => r.join('\t')).join('\n');
+  await saveBlocks();
+}
+
+async function toggleSelectedBlockExcluded() {
+  const page = getPage();
+  if (selectedBlockIdx === null) return;
+  page.blocks[selectedBlockIdx].excluded = !page.blocks[selectedBlockIdx].excluded;
+  await saveBlocks();
+}
+
+async function removeBlockFromAllPages() {
+  const page = getPage();
+  if (selectedBlockIdx === null) return;
+  const pat = (page.blocks[selectedBlockIdx].text || '').trim();
+  if (!pat) return;
+  currentBook = await api(`/api/books/${currentBook.id}/exclude`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pattern: pat })
+  });
+  renderAll();
+}
+
+async function unexcludePattern(pat) {
+  currentBook = await api(`/api/books/${currentBook.id}/unexclude`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pattern: pat })
+  });
+  renderAll();
+}
+
+async function setPageMode(mode) {
+  const page = getPage();
+  currentBook = await api(`/api/books/${currentBook.id}/pages/${page.page_num}/update`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode })
+  });
+  renderAll();
+}
+
+async function readPageAgain() {
+  const page = getPage();
+  currentBook = await api(`/api/books/${currentBook.id}/pages/${page.page_num}/read_again`, { method: 'POST' });
+  renderAll();
+}
+
+async function undoPageEdits() {
+  const page = getPage();
+  currentBook = await api(`/api/books/${currentBook.id}/pages/${page.page_num}/update`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ undo: true })
+  });
+  renderAll();
+}
+
+function setFilter(f) {
+  pageFilter = f;
+  document.querySelectorAll('.pill').forEach(p => p.classList.toggle('active', p.dataset.filter === f));
+  renderPageList();
+}
+
+function exportBook(fmt) {
+  document.getElementById('exportMenu').classList.remove('open');
+  window.location.href = `/api/books/${currentBook.id}/export/${fmt}`;
+}
+
+async function uploadFile(file) {
+  const dz = document.getElementById('dropZone');
+  dz.innerHTML = `<h3>Loading ${esc(file.name)}…</h3><p style="color:var(--muted);">Rendering PDF pages &amp; thumbnails…</p>`;
+  const buf = await file.arrayBuffer();
+  const book = await api(`/api/books/upload?filename=${encodeURIComponent(file.name)}`, {
+    method: 'POST', body: buf
+  });
+  currentBook = book;
+  currentPageNum = 1;
+  selectedBlockIdx = null;
+  showWorkspace(true);
+  renderAll();
+  startPolling();
+}
+
+function esc(s) { return String(s || '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
+function escAttr(s) { return String(s || '').replace(/'/g, "\\'"); }
+
+// Event listeners
+document.getElementById('btnBooks').onclick = () => showWorkspace(false);
+document.getElementById('btnPause').onclick = async () => {
+  if (!currentBook) return;
+  const act = currentBook.paused ? 'resume' : 'pause';
+  currentBook = await api(`/api/books/${currentBook.id}/${act}`, { method: 'POST' });
+  renderHeader();
+};
+document.getElementById('btnExport').onclick = () => document.getElementById('exportMenu').classList.toggle('open');
+document.getElementById('fileInput').onchange = e => { if (e.target.files[0]) uploadFile(e.target.files[0]); };
+
+const dz = document.getElementById('dropZone');
+dz.ondragover = e => { e.preventDefault(); };
+dz.ondrop = e => { e.preventDefault(); if (e.dataTransfer.files[0]) uploadFile(e.dataTransfer.files[0]); };
+
+// Keyboard shortcuts matching pdflah
+document.addEventListener('keydown', e => {
+  if (!currentBook || ['TEXTAREA', 'INPUT', 'SELECT'].includes(document.activeElement.tagName)) return;
+  if (e.key === 'ArrowDown' && currentPageNum < currentBook.pages.length) { e.preventDefault(); selectPage(currentPageNum + 1); }
+  else if (e.key === 'ArrowUp' && currentPageNum > 1) { e.preventDefault(); selectPage(currentPageNum - 1); }
+  else if (e.key === 'Delete' && selectedBlockIdx !== null) { e.preventDefault(); toggleSelectedBlockExcluded(); }
+  else if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey) { e.preventDefault(); readPageAgain(); }
+});
+document.getElementById('pdfScroll').addEventListener('wheel', e => {
+  if (e.ctrlKey) { e.preventDefault(); setZoom(zoom + (e.deltaY < 0 ? 0.1 : -0.1)); }
+}, { passive: false });
+
+checkHealth();
+setInterval(checkHealth, 5000);
+loadBooksList();
+</script>
+
+<script>
+async function openModelsModal() {
+  const modal = document.getElementById('modelsModal');
+  modal.style.display = 'flex';
+  document.getElementById('remoteTestResult').textContent = '';
+  try {
+    const res = await fetch('/api/remote/config').then(r => r.json());
+    const ws = res.workers || [];
+    document.getElementById('w1Url').value = ws[0] ? ws[0].url : '';
+    document.getElementById('w1Key').value = ws[0] ? ws[0].api_key : '';
+    document.getElementById('w2Url').value = ws[1] ? ws[1].url : '';
+    document.getElementById('w2Key').value = ws[1] ? ws[1].api_key : '';
+  } catch (e) {}
+}
+function closeModelsModal() {
+  document.getElementById('modelsModal').style.display = 'none';
+}
+function _collectWorkers() {
+  const arr = [];
+  const u1 = document.getElementById('w1Url').value.trim();
+  const k1 = document.getElementById('w1Key').value.trim();
+  if (u1) arr.push({ url: u1, api_key: k1 });
+  const u2 = document.getElementById('w2Url').value.trim();
+  const k2 = document.getElementById('w2Key').value.trim();
+  if (u2) arr.push({ url: u2, api_key: k2 });
+  return arr;
+}
+async function testRemoteWorkers() {
+  const out = document.getElementById('remoteTestResult');
+  const ws = _collectWorkers();
+  if (!ws.length) { out.style.color = '#b91c1c'; out.textContent = 'URL အနည်းဆုံး ၁ ခု ထည့်ပေးပါ။'; return; }
+  out.style.color = '#334155';
+  out.textContent = 'Testing connection...';
+  const msgs = [];
+  let allOk = true;
+  for (let i = 0; i < ws.length; i++) {
+    const r = await fetch('/api/remote/test', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(ws[i])
+    }).then(x => x.json());
+    if (!r.ok) allOk = false;
+    msgs.push(`Worker ${i+1}: ${r.ok ? 'Connected OK' : 'Failed (' + r.message + ')'}`);
+  }
+  out.style.color = allOk ? '#15803d' : '#b91c1c';
+  out.textContent = msgs.join('  |  ');
+}
+async function saveRemoteWorkers() {
+  const out = document.getElementById('remoteTestResult');
+  const ws = _collectWorkers();
+  out.style.color = '#334155';
+  out.textContent = 'Saving & verifying...';
+  const r = await fetch('/api/remote/config', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ workers: ws })
+  }).then(x => x.json());
+  const results = r.results || [];
+  const okCnt = results.filter(x => x.ok).length;
+  if (okCnt > 0) {
+    out.style.color = '#15803d';
+    out.textContent = `Connected ${okCnt}/${results.length} Remote T4 GPU(s)!`;
+    setTimeout(() => { closeModelsModal(); if (typeof pollHealth === 'function') pollHealth(); }, 600);
+  } else {
+    out.style.color = '#b91c1c';
+    out.textContent = results.length ? ('Failed: ' + results.map(x => x.message).join('; ')) : 'Cleared workers.';
+  }
+}
+</script>
+
+</body>
+</html>

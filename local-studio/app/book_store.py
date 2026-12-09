@@ -1,0 +1,395 @@
+"""Book project manager: PDF/image ingestion, thumbnails, background OCR queue with Pause/Resume, and global exclusions."""
+
+from __future__ import annotations
+
+import copy
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import threading
+import time
+from typing import Dict, List, Optional
+import uuid
+from PIL import Image
+
+from .surya_client import OCRBlock, ocr_image_via_llama
+
+
+def get_app_data_dir() -> Path:
+    import sys
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+    d = base / "SuryaBurmeseOCR"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+def get_workspace_dir() -> Path:
+    d = get_app_data_dir() / "books"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+class BookManager:
+    """Manages book projects and sequential background OCR worker."""
+
+    def __init__(self, root_dir: Optional[Path] = None) -> None:
+        self.root_dir = Path(root_dir) if root_dir else (get_app_data_dir() / "books")
+        self.root_dir.mkdir(parents=True, exist_ok=True)
+        self.config_path = get_app_data_dir() / "remote_config.json"
+        self._lock = threading.RLock()
+        self._books: Dict[str, dict] = {}
+        self._paused: Dict[str, bool] = {}
+        self._workers: Dict[str, List[threading.Thread]] = {}
+        self._remote_workers: List[dict] = self._load_remote_config()
+        self._load_existing()
+
+    def _load_remote_config(self) -> List[dict]:
+        if self.config_path.is_file():
+            try:
+                cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
+                workers = cfg.get("workers") or []
+                return [w for w in workers if isinstance(w, dict) and w.get("url")]
+            except Exception:
+                pass
+        return []
+
+    def get_remote_workers(self) -> List[dict]:
+        with self._lock:
+            return copy.deepcopy(self._remote_workers)
+
+    def set_remote_workers(self, workers: List[dict]) -> List[dict]:
+        cleaned = []
+        for w in workers:
+            url = (w.get("url") or "").strip().rstrip("/")
+            key = (w.get("api_key") or "").strip()
+            if url:
+                cleaned.append({"url": url, "api_key": key})
+        with self._lock:
+            self._remote_workers = cleaned
+            self.config_path.write_text(
+                json.dumps({"workers": cleaned}, indent=2, ensure_ascii=False), encoding="utf-8"
+            )
+            return copy.deepcopy(self._remote_workers)
+
+    def _load_existing(self) -> None:
+        for proj in self.root_dir.glob("*/project.json"):
+            try:
+                data = json.loads(proj.read_text(encoding="utf-8"))
+                # Reset any stuck "reading" status from an unclean shutdown
+                for p in data.get("pages", []):
+                    if p.get("status") == "reading":
+                        p["status"] = "not_read"
+                self._books[data["id"]] = data
+                self._paused[data["id"]] = True
+            except Exception:
+                pass
+
+    def book_dir(self, book_id: str) -> Path:
+        return self.root_dir / book_id
+
+    def _save(self, book_id: str) -> None:
+        book = self._books.get(book_id)
+        if not book:
+            return
+        d = self.book_dir(book_id)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "project.json").write_text(
+            json.dumps(book, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+
+    def list_books(self) -> List[dict]:
+        with self._lock:
+            out = []
+            for b in self._books.values():
+                pages = b.get("pages", [])
+                done = sum(1 for p in pages if p.get("status") == "done")
+                out.append(
+                    {
+                        "id": b["id"],
+                        "title": b["title"],
+                        "page_count": len(pages),
+                        "done_count": done,
+                        "created_at": b.get("created_at", 0),
+                    }
+                )
+            return sorted(out, key=lambda x: -x["created_at"])
+
+    def get_book(self, book_id: str) -> Optional[dict]:
+        with self._lock:
+            b = self._books.get(book_id)
+            if not b:
+                return None
+            snap = copy.deepcopy(b)
+            snap["paused"] = self._paused.get(book_id, True)
+            return snap
+
+    def create_from_upload(self, filename: str, raw_bytes: bytes) -> dict:
+        book_id = uuid.uuid4().hex[:10]
+        title = Path(filename).stem
+        bdir = self.book_dir(book_id)
+        pages_dir = bdir / "pages"
+        thumbs_dir = bdir / "thumbs"
+        pages_dir.mkdir(parents=True, exist_ok=True)
+        thumbs_dir.mkdir(parents=True, exist_ok=True)
+
+        ext = Path(filename).suffix.lower()
+        pages: List[dict] = []
+
+        if ext == ".pdf":
+            pdf_path = bdir / "source.pdf"
+            pdf_path.write_bytes(raw_bytes)
+            import pypdfium2 as pdfium
+
+            pdf = pdfium.PdfDocument(str(pdf_path))
+            for i in range(len(pdf)):
+                page = pdf[i]
+                # Render at 2.0x (~144-200 DPI) for crisp Burmese OCR
+                bitmap = page.render(scale=2.0)
+                pil_img = bitmap.to_pil()
+                img_name = f"page_{i + 1:04d}.png"
+                pil_img.save(pages_dir / img_name, format="PNG")
+                thumb = pil_img.copy()
+                thumb.thumbnail((140, 200))
+                thumb.save(thumbs_dir / img_name, format="PNG")
+
+                # Extract embedded PDF text layer if available
+                try:
+                    textpage = page.get_textpage()
+                    pdf_text = textpage.get_text_range().strip()
+                except Exception:
+                    pdf_text = ""
+
+                pages.append(
+                    {
+                        "page_num": i + 1,
+                        "image_file": img_name,
+                        "status": "not_read",  # not_read | reading | done | error
+                        "mode": "ocr",  # ocr | text_layer | picture | skip
+                        "edited": False,
+                        "needs_check": False,
+                        "pdf_text": pdf_text,
+                        "raw_html": "",
+                        "blocks": [],
+                        "original_blocks": [],
+                        "retry_count": 0,
+                        "error": "",
+                    }
+                )
+            pdf.close()
+        else:
+            img_name = "page_0001.png"
+            im = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+            im.save(pages_dir / img_name, format="PNG")
+            thumb = im.copy()
+            thumb.thumbnail((140, 200))
+            thumb.save(thumbs_dir / img_name, format="PNG")
+            pages.append(
+                {
+                    "page_num": 1,
+                    "image_file": img_name,
+                    "status": "not_read",
+                    "mode": "ocr",
+                    "edited": False,
+                    "needs_check": False,
+                    "pdf_text": "",
+                    "raw_html": "",
+                    "blocks": [],
+                    "original_blocks": [],
+                    "retry_count": 0,
+                    "error": "",
+                }
+            )
+
+        book = {
+            "id": book_id,
+            "title": title,
+            "created_at": time.time(),
+            "avg_sec_per_page": 6.5,
+            "left_out_patterns": [],
+            "pages": pages,
+        }
+        with self._lock:
+            self._books[book_id] = book
+            self._paused[book_id] = False
+            self._save(book_id)
+        self.start_worker(book_id)
+        return self.get_book(book_id)
+
+    def start_worker(self, book_id: str) -> None:
+        with self._lock:
+            workers = list(self._remote_workers)
+            if not workers:
+                return
+            book = self._books.get(book_id)
+            if book:
+                for p in book["pages"]:
+                    if p.get("status") == "error" and p.get("mode") == "ocr":
+                        p["status"] = "not_read"
+                        p["error"] = ""
+            self._paused[book_id] = False
+            alive = [t for t in self._workers.get(book_id, []) if t.is_alive()]
+            if alive:
+                self._workers[book_id] = alive
+                return
+            threads = []
+            for idx, w in enumerate(workers):
+                t = threading.Thread(
+                    target=self._run_book_ocr,
+                    args=(book_id, w["url"], w.get("api_key", ""), idx),
+                    daemon=True,
+                )
+                t.start()
+                threads.append(t)
+            self._workers[book_id] = threads
+
+    def pause_worker(self, book_id: str) -> None:
+        with self._lock:
+            self._paused[book_id] = True
+
+    def _apply_global_exclusions(self, book: dict, blocks: List[dict]) -> None:
+        patterns = [p.strip().lower() for p in book.get("left_out_patterns", []) if p.strip()]
+        if not patterns:
+            return
+        for b in blocks:
+            txt = (b.get("text") or "").strip().lower()
+            if any(pat in txt or txt == pat for pat in patterns):
+                b["excluded"] = True
+
+    def _run_book_ocr(self, book_id: str, worker_url: str, api_key: str = "", worker_idx: int = 0) -> None:
+        while True:
+            with self._lock:
+                if self._paused.get(book_id, True):
+                    return
+                book = self._books.get(book_id)
+                if not book:
+                    return
+                next_page = next(
+                    (p for p in book["pages"] if p["status"] == "not_read" and p["mode"] == "ocr"),
+                    None,
+                )
+                if not next_page:
+                    # Only mark paused when no other pages are currently reading
+                    if not any(p["status"] == "reading" for p in book["pages"]):
+                        self._paused[book_id] = True
+                    return
+                page_num = next_page["page_num"]
+                img_path = str(self.book_dir(book_id) / "pages" / next_page["image_file"])
+                max_side = 1600 if next_page.get("retry_count", 0) % 2 == 0 else 1150
+                next_page["status"] = "reading"
+                next_page["error"] = ""
+
+            t0 = time.time()
+            try:
+                raw_html, blocks_obj = ocr_image_via_llama(
+                    img_path, base_url=worker_url, api_key=api_key, max_side=max_side
+                )
+                elapsed = time.time() - t0
+                blocks = [b.to_dict() for b in blocks_obj]
+                with self._lock:
+                    book = self._books[book_id]
+                    page = book["pages"][page_num - 1]
+                    self._apply_global_exclusions(book, blocks)
+                    page["raw_html"] = raw_html
+                    page["blocks"] = blocks
+                    page["original_blocks"] = copy.deepcopy(blocks)
+                    page["status"] = "done"
+                    page["needs_check"] = len(blocks) == 0
+                    book["avg_sec_per_page"] = round(
+                        0.7 * book.get("avg_sec_per_page", 6.5) + 0.3 * elapsed, 2
+                    )
+                    self._save(book_id)
+            except Exception as exc:
+                with self._lock:
+                    book = self._books[book_id]
+                    page = book["pages"][page_num - 1]
+                    page["status"] = "error"
+                    page["needs_check"] = True
+                    page["error"] = str(exc)
+                    self._paused[book_id] = True
+                    self._save(book_id)
+                return
+
+    def read_page_again(self, book_id: str, page_num: int) -> Optional[dict]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book or not (1 <= page_num <= len(book["pages"])):
+                return None
+            page = book["pages"][page_num - 1]
+            page["mode"] = "ocr"
+            page["status"] = "not_read"
+            page["retry_count"] = page.get("retry_count", 0) + 1
+            page["error"] = ""
+            self._save(book_id)
+        self.start_worker(book_id)
+        return self.get_book(book_id)
+
+    def update_page(self, book_id: str, page_num: int, patch: dict) -> Optional[dict]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book or not (1 <= page_num <= len(book["pages"])):
+                return None
+            page = book["pages"][page_num - 1]
+
+            if "mode" in patch:
+                mode = patch["mode"]
+                page["mode"] = mode
+                if mode == "text_layer":
+                    txt = page.get("pdf_text", "")
+                    blk = OCRBlock(
+                        index=1,
+                        label="Text",
+                        kind="Paragraph",
+                        bbox=[40, 40, 960, 960],
+                        html=f"<p>{txt}</p>",
+                        text=txt,
+                        excluded=False,
+                    ).to_dict()
+                    page["blocks"] = [blk] if txt else []
+                    page["status"] = "done"
+                elif mode in ("picture", "skip"):
+                    page["status"] = "done"
+            if "blocks" in patch:
+                page["blocks"] = patch["blocks"]
+                page["edited"] = True
+            if patch.get("undo"):
+                if page.get("original_blocks"):
+                    page["blocks"] = copy.deepcopy(page["original_blocks"])
+                    page["edited"] = False
+            self._save(book_id)
+        return self.get_book(book_id)
+
+    def add_global_exclusion(self, book_id: str, pattern: str) -> Optional[dict]:
+        pat = pattern.strip()
+        if not pat:
+            return self.get_book(book_id)
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return None
+            if pat not in book["left_out_patterns"]:
+                book["left_out_patterns"].append(pat)
+            for p in book["pages"]:
+                self._apply_global_exclusions(book, p.get("blocks", []))
+            self._save(book_id)
+        return self.get_book(book_id)
+
+    def remove_global_exclusion(self, book_id: str, pattern: str) -> Optional[dict]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return None
+            book["left_out_patterns"] = [p for p in book["left_out_patterns"] if p != pattern]
+            self._save(book_id)
+        return self.get_book(book_id)
+
+    def delete_book(self, book_id: str) -> None:
+        with self._lock:
+            self._paused[book_id] = True
+            self._books.pop(book_id, None)
+        shutil.rmtree(self.book_dir(book_id), ignore_errors=True)
