@@ -503,20 +503,33 @@ function showWorkspace(yes) {
   }
 }
 
+let _pollBusy = false;
+function _isAnyModalOpen() {
+  return ['exportModal', 'runningHeadsModal', 'modelsModal'].some(id => {
+    const el = document.getElementById(id);
+    return el && el.style.display === 'flex';
+  });
+}
 function startPolling() {
   if (pollTimer) clearInterval(pollTimer);
   pollTimer = setInterval(async () => {
-    if (!currentBook) return;
-    const fresh = await api(`/api/books/${currentBook.id}`);
-    const prevPage = getPage();
-    currentBook = fresh;
-    renderHeader();
-    renderPageList();
-    const nowPage = getPage();
-    if (!dirtyBlocks && resultTab !== 'edit' && prevPage && nowPage && (prevPage.status !== nowPage.status || prevPage.blocks.length !== nowPage.blocks.length)) {
-      renderCurrentPage();
+    if (!currentBook || _pollBusy || _isAnyModalOpen()) return;
+    _pollBusy = true;
+    try {
+      const fresh = await api(`/api/books/${currentBook.id}`);
+      const prevPage = getPage();
+      currentBook = fresh;
+      renderHeader();
+      renderPageList();
+      const nowPage = getPage();
+      if (!dirtyBlocks && resultTab !== 'edit' && prevPage && nowPage && (prevPage.status !== nowPage.status || prevPage.blocks.length !== nowPage.blocks.length)) {
+        renderCurrentPage();
+      }
+    } catch (e) {
+    } finally {
+      _pollBusy = false;
     }
-  }, 1800);
+  }, 2000);
 }
 
 function getPage() {
@@ -546,6 +559,14 @@ function renderHeader() {
   document.getElementById('btnPause').textContent = currentBook.paused ? 'Resume' : 'Pause';
 }
 
+let _lastListKey = '';
+function _pageBadgeAndSub(p) {
+  const bClass = p.status === 'done' ? 'b-done' : p.status === 'reading' ? 'b-reading' : p.status === 'error' ? 'b-err' : 'b-wait';
+  const bLabel = p.status === 'done' ? 'Done' : p.status === 'reading' ? 'Reading…' : p.status === 'error' ? 'Error' : 'Not read';
+  const leftOut = (p.blocks || []).filter(b => b.excluded).length;
+  const sub = p.edited ? 'Edited by you' : p.status === 'done' ? `${p.blocks.length} blocks${leftOut ? ` · ${leftOut} left out` : ''}` : p.status === 'reading' ? 'Reading now' : 'Not read yet';
+  return { bClass, bLabel, sub };
+}
 function renderPageList() {
   if (!currentBook) return;
   const pages = currentBook.pages;
@@ -560,22 +581,45 @@ function renderPageList() {
   });
 
   const el = document.getElementById('pageList');
-  el.innerHTML = filtered.map(p => {
-    const active = p.page_num === currentPageNum ? 'selected' : '';
-    const bClass = p.status === 'done' ? 'b-done' : p.status === 'reading' ? 'b-reading' : p.status === 'error' ? 'b-err' : 'b-wait';
-    const bLabel = p.status === 'done' ? 'Done' : p.status === 'reading' ? 'Reading…' : p.status === 'error' ? 'Error' : 'Not read';
-    const leftOut = (p.blocks || []).filter(b => b.excluded).length;
-    const sub = p.edited ? 'Edited by you' : p.status === 'done' ? `${p.blocks.length} blocks${leftOut ? ` · ${leftOut} left out` : ''}` : p.status === 'reading' ? 'Reading now' : 'Not read yet';
-    return `
-      <div class="page-card ${active}" onclick="selectPage(${p.page_num})">
-        <img class="thumb" src="/api/books/${currentBook.id}/thumb/${p.page_num}" loading="lazy"/>
-        <div class="pinfo">
-          <div class="pinfo-top"><span class="pnum">Page ${p.page_num}</span><span class="badge ${bClass}">${bLabel}</span></div>
-          <div class="pstats">${esc(sub)}</div>
+  const listKey = `${currentBook.id}|${pageFilter}|${filtered.map(p => p.page_num).join(',')}`;
+  if (listKey !== _lastListKey) {
+    _lastListKey = listKey;
+    el.innerHTML = filtered.map(p => {
+      const active = p.page_num === currentPageNum ? 'selected' : '';
+      const { bClass, bLabel, sub } = _pageBadgeAndSub(p);
+      return `
+        <div class="page-card ${active}" data-pnum="${p.page_num}" onclick="selectPage(${p.page_num})">
+          <img class="thumb" src="/api/books/${currentBook.id}/thumb/${p.page_num}" loading="lazy"/>
+          <div class="pinfo">
+            <div class="pinfo-top"><span class="pnum">Page ${p.page_num}</span><span class="badge ${bClass}">${bLabel}</span></div>
+            <div class="pstats">${esc(sub)}</div>
+          </div>
         </div>
-      </div>
-    `;
-  }).join('');
+      `;
+    }).join('');
+    return;
+  }
+
+  // Incremental DOM update: zero thumbnail flicker or 600-node rebuild lag
+  const cards = el.children;
+  for (let i = 0; i < filtered.length && i < cards.length; i++) {
+    const p = filtered[i];
+    const card = cards[i];
+    const shouldSel = p.page_num === currentPageNum;
+    if (card.classList.contains('selected') !== shouldSel) {
+      card.classList.toggle('selected', shouldSel);
+    }
+    const { bClass, bLabel, sub } = _pageBadgeAndSub(p);
+    const badge = card.querySelector('.badge');
+    if (badge && badge.textContent !== bLabel) {
+      badge.className = `badge ${bClass}`;
+      badge.textContent = bLabel;
+    }
+    const pstats = card.querySelector('.pstats');
+    if (pstats && pstats.textContent !== sub) {
+      pstats.textContent = sub;
+    }
+  }
 }
 
 function selectPage(num) {
@@ -1163,7 +1207,7 @@ async function saveExportMeta() {
   if (res && res.id) {
     currentBook = res;
     if (typeof renderBookHeader === 'function') renderBookHeader();
-    const tEl = document.getElementById('bookTitle');
+    const tEl = document.getElementById('hdrTitle');
     if (tEl) tEl.textContent = currentBook.title;
     document.getElementById('expMetaStatus').textContent = 'Saved book metadata!';
     return true;
