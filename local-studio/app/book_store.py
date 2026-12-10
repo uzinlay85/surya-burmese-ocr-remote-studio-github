@@ -153,41 +153,52 @@ class BookManager:
             pdf_path.write_bytes(raw_bytes)
             import pypdfium2 as pdfium
 
+            from concurrent.futures import ThreadPoolExecutor
+
+            def _save_page_and_thumb(pil_im, p_out: Path, t_out: Path) -> None:
+                pil_im.save(p_out, format="PNG", compress_level=1)
+                th = pil_im.copy()
+                th.thumbnail((140, 200))
+                th.save(t_out, format="PNG", compress_level=1)
+
             pdf = pdfium.PdfDocument(str(pdf_path))
-            for i in range(len(pdf)):
-                page = pdf[i]
-                # Render at 2.0x (~144-200 DPI) for crisp Burmese OCR
-                bitmap = page.render(scale=2.0)
-                pil_img = bitmap.to_pil()
-                img_name = f"page_{i + 1:04d}.png"
-                pil_img.save(pages_dir / img_name, format="PNG")
-                thumb = pil_img.copy()
-                thumb.thumbnail((140, 200))
-                thumb.save(thumbs_dir / img_name, format="PNG")
+            save_futures = []
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                for i in range(len(pdf)):
+                    page = pdf[i]
+                    # Render at 2.0x (~144-200 DPI) for crisp Burmese OCR
+                    bitmap = page.render(scale=2.0)
+                    pil_img = bitmap.to_pil()
+                    img_name = f"page_{i + 1:04d}.png"
+                    save_futures.append(
+                        pool.submit(_save_page_and_thumb, pil_img, pages_dir / img_name, thumbs_dir / img_name)
+                    )
 
-                # Extract embedded PDF text layer if available
-                try:
-                    textpage = page.get_textpage()
-                    pdf_text = textpage.get_text_range().strip()
-                except Exception:
-                    pdf_text = ""
+                    # Extract embedded PDF text layer if available
+                    try:
+                        textpage = page.get_textpage()
+                        pdf_text = textpage.get_text_range().strip()
+                    except Exception:
+                        pdf_text = ""
 
-                pages.append(
-                    {
-                        "page_num": i + 1,
-                        "image_file": img_name,
-                        "status": "not_read",  # not_read | reading | done | error
-                        "mode": "ocr",  # ocr | text_layer | picture | skip
-                        "edited": False,
-                        "needs_check": False,
-                        "pdf_text": pdf_text,
-                        "raw_html": "",
-                        "blocks": [],
-                        "original_blocks": [],
-                        "retry_count": 0,
-                        "error": "",
-                    }
-                )
+                    pages.append(
+                        {
+                            "page_num": i + 1,
+                            "image_file": img_name,
+                            "status": "not_read",  # not_read | reading | done | error
+                            "mode": "ocr",  # ocr | text_layer | picture | skip
+                            "edited": False,
+                            "needs_check": False,
+                            "pdf_text": pdf_text,
+                            "raw_html": "",
+                            "blocks": [],
+                            "original_blocks": [],
+                            "retry_count": 0,
+                            "error": "",
+                        }
+                    )
+                for fut in save_futures:
+                    fut.result()
             pdf.close()
         else:
             img_name = "page_0001.png"
