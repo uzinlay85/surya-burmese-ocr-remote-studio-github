@@ -67,7 +67,7 @@ Cloudflare Quick Tunnel သည် တစ်ခါတစ်ရံ `HTTP 429` သ�
 - **Mac:** `~/Library/Application Support/SuryaBurmeseOCR/books/`
 - **GitHub Push (CMD):**
   ```cmd
-  cd C:\Users\zin\Downloads\Ai_WebCodes\surya-burmese-ocr-remote-studio-github
+  cd C:\path\to\surya-burmese-ocr-remote-studio-github
   git add .
   git commit -m "Update local-studio / docs"
   git push
