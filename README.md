@@ -18,7 +18,7 @@ surya-burmese-ocr-remote-studio-github/
 ├── docs/
 │   └── WORKFLOW-MY.md                         # ⭐ မြန်မာဘာသာ အပြည့်အစုံ Setup & User Guide
 ├── notebooks/
-│   ├── Surya_Colab_GPU_Worker.ipynb           # ⭐ 1-Cell Colab/Kaggle T4 GPU Worker (ngrok / Cloudflare / localhost.run)
+│   ├── Surya_Colab_GPU_Worker.ipynb           # ⭐ 1-Cell Colab/Kaggle T4 GPU Worker (Static URL/Key + Keep-Alive)
 │   ├── Surya_Burmese_OCR_Colab_T4_v2.ipynb    # Standalone Google Colab + Drive Batch OCR
 │   └── Surya_Burmese_OCR_Kaggle_T4.ipynb      # Standalone Kaggle T4 x2 Batch OCR
 └── local-studio/
@@ -31,8 +31,10 @@ surya-burmese-ocr-remote-studio-github/
 
 ## Key Features
 - **Zero Local AI Load:** No 840 MB model or `llama-server` on your PC/Mac (~80 MB RAM, ~1% CPU).
-- **Zero Manual GPU Setup:** Cell 1 automatically downloads the prebuilt Tesla T4 `llama-server` (`v1.0-t4-bin`) and Surya Burmese GGUF models into your Google Drive cache.
-- **3-Tier Auto-Fallback Tunnel:** Uses **ngrok** (if `NGROK_AUTHTOKEN` is saved in Colab Secrets for maximum speed & stability), otherwise **Cloudflare Quick Tunnel**, with automatic fallback to **`localhost.run`** if Cloudflare hits `429`.
+- **Zero-Popup Fast Start (`USE_GOOGLE_DRIVE = False` by default):** No Google Drive OAuth login popup on every launch — Cell 1 downloads the prebuilt Tesla T4 `llama-server` (`v1.0-t4-bin`) and Surya Burmese GGUF models directly to fast Colab VM storage in ~20–30 seconds *(tick `USE_GOOGLE_DRIVE` only if you prefer Drive caching)*.
+- **100% Static URL & Fixed API Key (Secrets Support):** Save `NGROK_AUTHTOKEN`, `NGROK_DOMAIN` *(optional)*, and `SURYA_API_KEY` *(optional)* in Colab **Secrets** so your **Remote GPU URL** and **API Key** never change between sessions.
+- **Built-in Keep-Alive Loop:** Keeps the Colab runtime alive while you work in other browser tabs or apps *(keep the Colab tab open; click Stop ■ + run Cell 2 when finished to save compute units)*.
+- **3-Tier Auto-Fallback Tunnel:** Uses **ngrok** (if `NGROK_AUTHTOKEN` is saved in Colab Secrets), otherwise **Cloudflare Quick Tunnel**, with automatic fallback to **`localhost.run`** if Cloudflare hits `429`.
 - **2× Parallel GPU Speed:** Paste **2 Remote GPU URLs** (e.g., Colab + Kaggle or 2 Colab accounts) in `Colab GPU URL` to OCR 2 pages simultaneously.
 - **Full-Page PDF Viewer (`Fit` / `Width` Zoom):** Auto-fits entire scanned pages in view with interactive `data-bbox` overlays and zero-lag incremental page list for 600+ page books.
 - **Smart Book Tools:**
@@ -51,7 +53,7 @@ surya-burmese-ocr-remote-studio-github/
      ```
 2. **Start T4 GPU Worker in Google Colab:**
    - Open [`Surya_Colab_GPU_Worker.ipynb`](https://colab.research.google.com/github/uzinlay85/surya-burmese-ocr-remote-studio-github/blob/main/notebooks/Surya_Colab_GPU_Worker.ipynb) (`Runtime -> Change runtime type -> T4 GPU`).
-   - *(Recommended)* Add `NGROK_AUTHTOKEN` in Colab **Secrets** (key icon on the left) and enable **Notebook access**.
+   - *(Recommended for Static URL & Fixed Key)* In Colab **Secrets** (key icon on the left), add `NGROK_AUTHTOKEN`, `NGROK_DOMAIN`, and `SURYA_API_KEY`, and toggle **Notebook access** ON.
    - Run **Cell 1** and copy the printed **Remote GPU URL** and **API Key** (`surya-...`).
 3. **Launch Local Studio, OCR & Export:**
    - **Windows:** Double-click `local-studio/Start-Remote-Studio-Windows.bat` (use `Stop-Remote-Studio-Windows.bat` when closing).
