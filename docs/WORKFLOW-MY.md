@@ -12,7 +12,7 @@
 
 ### (ခ) Google Drive Cache ဖိုဒါ (Colab ၁၀ စက္ကန့်အတွင်း တက်စေရန်)
 Google Drive ထဲတွင် အောက်ပါဖိုင်များ ရှိနေရပါမည်—
-- `MyDrive/Surya_OCR/_bin_t4/llama-server` (~107 MB — Tesla T4 `sm_75` အတွက် compile ပြီးသား)
+- `MyDrive/Surya_OCR/_bin_t4/llama-server` (~107 MB — မရှိသေးပါက Cell 1 က GitHub Release `v1.0-t4-bin` မှ အလိုအလျောက် ဒေါင်းပေးပါမည်)
 - `MyDrive/Surya_OCR/_models/` (`surya-ocr-burmese-Q8_0.gguf` + `surya-ocr-burmese-mmproj-F16.gguf` — မရှိသေးပါက Cell 1 က အလိုအလျောက် ဒေါင်းပေးပါမည်)
 
 ### (ဂ) ngrok Authtoken ထည့်ထားခြင်း (အထူးအကြံပြု — မပြတ်မတောက် အမြန်ဆုံးသုံးရန်)

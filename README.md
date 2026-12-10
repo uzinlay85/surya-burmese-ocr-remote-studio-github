@@ -37,7 +37,7 @@ surya-burmese-ocr-remote-studio-github/
 ## Quick Start (3 Steps)
 
 1. **Start T4 GPU Worker (10 seconds):**
-   - Open `notebooks/Surya_Colab_GPU_Worker.ipynb` in Google Colab (`Runtime -> Change runtime type -> T4 GPU`).
+   - Open `notebooks/Surya_Colab_GPU_Worker.ipynb` in Google Colab (`Runtime -> Change runtime type -> T4 GPU`) — Cell 1 automatically downloads the prebuilt T4 `llama-server` binary (`v1.0-t4-bin`) and Surya Burmese GGUF model.
    - *(Recommended for fastest, drop-free OCR)* Add `NGROK_AUTHTOKEN` in Colab **Secrets** (key icon on the left) and enable **Notebook access**.
    - Run **Cell 1** and copy the printed **Remote GPU URL** and **API Key** (`surya-...`).
 2. **Launch Local Python Studio:**
