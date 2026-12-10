@@ -70,3 +70,24 @@ Cloudflare Quick Tunnel သည် အခမဲ့ shared server ဖြစ်၍ 
 ## ၅။ စာအုပ်ဖိုင်များ သိမ်းသည့်နေရာ (PC နှင့် Mac အပြန်အလှန် ကူးရန်)
 - **Windows:** `%LOCALAPPDATA%\SuryaBurmeseOCR\books\`
 - **Mac:** `~/Library/Application Support/SuryaBurmeseOCR/books/`
+
+---
+
+## ၆။ Kaggle (https://www.kaggle.com/) တွင် Setup လုပ်နည်းနှင့် အသုံးပြုနည်း (အပတ်စဉ် 30 GPU Hours အခမဲ့)
+
+Google Colab Quota ပြည့်သွားချိန် (သို့မဟုတ် Colab + Kaggle ၂ ခုပြိုင်ချိတ်ပြီး **2× မြန်နှုန်း** သုံးချင်ချိန်) တွင် Kaggle ၏ အခမဲ့ **Tesla T4 x2 GPU** ကို အောက်ပါအတိုင်း အသုံးပြုနိုင်ပါသည်—
+
+### (က) ပထမဆုံးတစ်ကြိမ်သာ ပြင်ဆင်ရန် (Kaggle Account)
+1. [kaggle.com](https://www.kaggle.com/) တွင် Account ဖွင့်ပြီး **Settings → Phone verification** တွင် ဖုန်းနံပါတ်ဖြင့် Verify လုပ်ထားပါ *(Verify လုပ်ပြီးမှ GPU နှင့် Internet ဖွင့်ခွင့်ရပါမည်)*။
+2. Kaggle Notebook အသစ်တစ်ခု ဖန်တီးပါ (**Create → New Notebook** → **File → Import Notebook** မှ `notebooks/Surya_Colab_GPU_Worker.ipynb` ကို Upload / GitHub မှ Import လုပ်ပါ)။
+3. ညာဘက်ဘေး **Notebook options / Session options** တွင်—
+   - **Accelerator:** **`GPU T4 x2`** ကို ရွေးပါ။
+   - **Internet:** **`On`** (အပြာရောင်) ဖွင့်ထားပါ။
+4. **(အကြံပြု) ngrok Authtoken ထည့်ခြင်း:**
+   - Kaggle Notebook အပေါ်ဘား **Add-ons → Secrets → Add a new secret** ကို နှိပ်ပါ။
+   - Label: `NGROK_AUTHTOKEN` ၊ Value: *(ngrok dashboard မှ token)* ကို ထည့်ပြီး **Save** နှိပ်ကာ **Attach to notebook** (အမှန်ခြစ်) ဖွင့်ထားပါ။
+
+### (ခ) Kaggle တွင် Run ပြီး Local Studio နှင့် ချိတ်နည်း
+1. **Cell 1** ကို Run ပါ — Kaggle ၏ မြန်နှုန်းမြင့် server မှ `llama-server` (107 MB) နှင့် Surya Burmese model (840 MB) ကို ~၃၀ စက္ကန့်အတွင်း အလိုအလျောက် ဒေါင်းပြီး **Remote GPU URL** နှင့် **API Key** ထုတ်ပေးပါမည်။
+2. Local Studio အပေါ်ဘား **`Colab GPU URL`** တွင် **Worker 1** (သို့မဟုတ် Colab နှင့် ပြိုင်ချိတ်လိုပါက **Worker 2**) ၌ ကူးထည့်ပြီး **Save & Connect** နှိပ်ပါ။
+3. **အရေးကြီး (GPU Quota မကုန်စေရန်):** OCR ပြီးဆုံးပါက Kaggle Notebook ညာဘက်အပေါ်ရှိ **Power / Stop Session (■)** ခလုတ်ကို နှိပ်၍ Session ကို ပိတ်ပေးပါ။
