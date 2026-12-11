@@ -914,6 +914,14 @@ function rebuildTableHtmlFromText(blk) {
     thead = `<thead><tr><th style="width:56px;">${esc(rows[0][0] || 'စဉ်')}</th><th>${esc(rows[0][1] || 'အကြောင်းအရာ')}</th><th style="width:84px;text-align:right;">${esc(rows[0][2] || 'စာမျက်နှာ')}</th></tr></thead>`;
     bodyRows = rows.slice(1);
   }
+  const isTwoCol = bodyRows.length && bodyRows.every(r => r.length === 2);
+  if (isTwoCol) {
+    const h2 = (rows[0] && rows[0].length === 2 && rows[0][1].includes('စာမျက်နှာ'))
+      ? `<thead><tr><th>${esc(rows[0][0])}</th><th style="width:84px;text-align:right;">${esc(rows[0][1])}</th></tr></thead>` : '';
+    const b2 = (h2 ? rows.slice(1) : rows).map(r => `<tr><td>${esc(r[0] || '')}</td><td style="text-align:right;white-space:nowrap;vertical-align:top;">${esc(r[1] || '')}</td></tr>`).join('');
+    blk.html = `<table class="toc-table">${h2}<tbody>${b2}</tbody></table>`;
+    return;
+  }
   const tbody = bodyRows.map(r => {
     const c0 = r[0] || '', c1 = r[1] || '', c2 = r[2] || '';
     return `<tr><td style="white-space:nowrap;vertical-align:top;">${esc(c0)}</td><td>${esc(c1)}</td><td style="text-align:right;white-space:nowrap;vertical-align:top;">${esc(c2)}</td></tr>`;
@@ -978,55 +986,140 @@ function fromMyanmarDigits(s) {
 function _parseSingleTocBlock(rawText) {
   const flat = String(rawText || '').replace(/\s+/g, ' ').trim();
   if (!flat) return null;
-  // Matches: "၄၀၆ အထ ပုဂ္ဂါဒိ ... .... ၁၄၄" or "၃၉၀။ ဧတုပဒဿ ... ၁၁၂"
-  const m = flat.match(/^([၀-၉0-9]{1,4}[။\.\)]?)\s+(.+?)\s+([၀-၉0-9]{1,4})[။\.]?$/);
+  // 3-column: "၄၀၆ အထ ပုဂ္ဂါဒိ ... .... ၁၄၄"
+  const m = flat.match(/^([၀-၉0-9]{1,4}[။\.\)]?)\s+(.+?)\s+([,\.\s]*[၀-၉0-9]{1,4})[။\.]?$/);
+  if (m) {
+    const num = m[1].trim();
+    const title = m[2].replace(/[\.\s…·_,\-]+$/g, '').trim();
+    const pg = m[3].replace(/[,\.\s]/g, '').trim();
+    if (title) return [num, title, pg];
+  }
+  return null;
+}
+
+function _parseTwoColTocLine(rawLine) {
+  const line = String(rawLine || '').replace(/\s+/g, ' ').trim();
+  if (!line) return null;
+  // Matches: "ပရိကမ္မနှစ်မျိုး .... .... ၂၀၇" or "အဇ္ဇတနီဝိဘတ် .... .... ,၂၂၃"
+  const m = line.match(/^(.+?)[\.\s…·_,\-]+([၀-၉0-9]{1,4})[။\.\s]*$/);
   if (!m) return null;
-  const num = m[1].trim();
-  const title = m[2].replace(/[\.\s…·_\-]+$/g, '').trim();
-  const pg = m[3].trim();
-  if (!title) return null;
-  return [num, title, pg];
+  const title = m[1].replace(/[\.\s…·_,\-]+$/g, '').trim();
+  const pg = m[2].trim();
+  if (!title || title.length < 2) return null;
+  return [title, pg];
+}
+
+function _isTocHeaderBlock(rawText) {
+  const t = String(rawText || '').replace(/\s+/g, ' ').trim();
+  return t.length <= 45 && (t.includes('အကြောင်းအရာ') || t.includes('စာမျက်နှာ') || t.includes('မာတိကာ'));
 }
 
 async function formatSelectedAsToc() {
   const page = getPage();
   if (!page || selectedBlockIdx === null) return;
-  const blk = page.blocks[selectedBlockIdx];
+  let targetIdx = selectedBlockIdx;
+  let blk = page.blocks[targetIdx];
+  let headerBlockIdx = -1;
+
+  // If user clicked a TOC header block (e.g. "အကြောင်းအရာ စာမျက်နှာ") right above the TOC block, target the next block
+  if (_isTocHeaderBlock(blk.text) && targetIdx + 1 < page.blocks.length && !page.blocks[targetIdx + 1].excluded) {
+    headerBlockIdx = targetIdx;
+    targetIdx = targetIdx + 1;
+    blk = page.blocks[targetIdx];
+  } else if (targetIdx > 0 && !page.blocks[targetIdx - 1].excluded && _isTocHeaderBlock(page.blocks[targetIdx - 1].text) && (page.blocks[targetIdx - 1].text || '').includes('စာမျက်နှာ')) {
+    headerBlockIdx = targetIdx - 1;
+  }
+
+  const rawLines = (blk.text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   const flat = (blk.text || '').replace(/\s+/g, ' ').trim();
 
-  // Case 1: Check if this block itself is a single TOC row (common when Surya splits each line into a block)
-  const single = _parseSingleTocBlock(flat);
-  if (single) {
-    // Gather contiguous non-excluded single-row TOC blocks around selectedBlockIdx
-    let startIdx = selectedBlockIdx;
-    let endIdx = selectedBlockIdx;
-    while (startIdx > 0 && !page.blocks[startIdx - 1].excluded && _parseSingleTocBlock(page.blocks[startIdx - 1].text)) {
-      startIdx--;
+  // Case 1: Single-row 3-col TOC blocks across contiguous blocks
+  if (rawLines.length <= 1) {
+    const single = _parseSingleTocBlock(flat);
+    if (single) {
+      pushUndoSnapshot();
+      let startIdx = targetIdx;
+      let endIdx = targetIdx;
+      while (startIdx > 0 && !page.blocks[startIdx - 1].excluded && _parseSingleTocBlock(page.blocks[startIdx - 1].text)) startIdx--;
+      while (endIdx + 1 < page.blocks.length && !page.blocks[endIdx + 1].excluded && _parseSingleTocBlock(page.blocks[endIdx + 1].text)) endIdx++;
+      const rows = [];
+      for (let idx = startIdx; idx <= endIdx; idx++) {
+        const r = _parseSingleTocBlock(page.blocks[idx].text);
+        if (r) rows.push(r);
+      }
+      const tbody = rows.map(r => `<tr><td style="white-space:nowrap;vertical-align:top;">${esc(r[0])}</td><td>${esc(r[1])}</td><td style="text-align:right;white-space:nowrap;vertical-align:top;">${esc(r[2])}</td></tr>`).join('');
+      const target = page.blocks[startIdx];
+      target.kind = 'Table';
+      target.html = `<table class="toc-table"><tbody>${tbody}</tbody></table>`;
+      target.text = rows.map(r => r.join('\t')).join('\n');
+      if (endIdx > startIdx) {
+        page.blocks.splice(startIdx + 1, endIdx - startIdx);
+        page.blocks.forEach((b, i) => { b.index = i + 1; });
+      }
+      selectedBlockIdx = startIdx;
+      await saveBlocks();
+      return;
     }
-    while (endIdx + 1 < page.blocks.length && !page.blocks[endIdx + 1].excluded && _parseSingleTocBlock(page.blocks[endIdx + 1].text)) {
-      endIdx++;
+  }
+
+  // Case 2: Multi-line 2-column TOC inside a single block (e.g. "ပရိကမ္မနှစ်မျိုး .... .... ၂၀၇")
+  const twoColRows = [];
+  const threeColLineRows = [];
+  for (const ln of rawLines) {
+    const r3 = _parseSingleTocBlock(ln);
+    if (r3) threeColLineRows.push(r3);
+    const r2 = _parseTwoColTocLine(ln);
+    if (r2) twoColRows.push(r2);
+  }
+
+  if (threeColLineRows.length >= 2 && threeColLineRows.length >= twoColRows.length) {
+    pushUndoSnapshot();
+    let thead = '';
+    if (headerBlockIdx >= 0) {
+      const htxt = (page.blocks[headerBlockIdx].text || '').trim();
+      if (htxt.includes('စဉ်') && htxt.includes('စာမျက်နှာ')) {
+        thead = '<thead><tr><th style="width:56px;">စဉ်</th><th>အကြောင်းအရာ</th><th style="width:84px;text-align:right;">စာမျက်နှာ</th></tr></thead>';
+      }
     }
-    const rows = [];
-    for (let idx = startIdx; idx <= endIdx; idx++) {
-      const r = _parseSingleTocBlock(page.blocks[idx].text);
-      if (r) rows.push(r);
-    }
-    const tbody = rows.map(r => `<tr><td style="white-space:nowrap;vertical-align:top;">${esc(r[0])}</td><td>${esc(r[1])}</td><td style="text-align:right;white-space:nowrap;vertical-align:top;">${esc(r[2])}</td></tr>`).join('');
-    const target = page.blocks[startIdx];
-    target.kind = 'Table';
-    target.html = `<table class="toc-table"><tbody>${tbody}</tbody></table>`;
-    target.text = rows.map(r => r.join('\t')).join('\n');
-    // Remove merged sibling blocks (from endIdx down to startIdx + 1)
-    if (endIdx > startIdx) {
-      page.blocks.splice(startIdx + 1, endIdx - startIdx);
+    const tbody = threeColLineRows.map(r => `<tr><td style="white-space:nowrap;vertical-align:top;">${esc(r[0])}</td><td>${esc(r[1])}</td><td style="text-align:right;white-space:nowrap;vertical-align:top;">${esc(r[2])}</td></tr>`).join('');
+    blk.kind = 'Table';
+    blk.html = `<table class="toc-table">${thead}<tbody>${tbody}</tbody></table>`;
+    blk.text = threeColLineRows.map(r => r.join('\t')).join('\n');
+    if (headerBlockIdx >= 0 && headerBlockIdx < targetIdx) {
+      page.blocks.splice(headerBlockIdx, 1);
       page.blocks.forEach((b, i) => { b.index = i + 1; });
+      selectedBlockIdx = targetIdx - 1;
+    } else {
+      selectedBlockIdx = targetIdx;
     }
-    selectedBlockIdx = startIdx;
     await saveBlocks();
     return;
   }
 
-  // Case 2: Multi-row TOC inside a single block
+  if (twoColRows.length >= 2) {
+    pushUndoSnapshot();
+    let thead = '';
+    if (headerBlockIdx >= 0) {
+      const htxt = (page.blocks[headerBlockIdx].text || '').trim();
+      const leftH = htxt.replace('စာမျက်နှာ', '').trim() || 'အကြောင်းအရာ';
+      thead = `<thead><tr><th>${esc(leftH)}</th><th style="width:84px;text-align:right;">စာမျက်နှာ</th></tr></thead>`;
+    }
+    const tbody = twoColRows.map(r => `<tr><td>${esc(r[0])}</td><td style="text-align:right;white-space:nowrap;vertical-align:top;">${esc(r[1])}</td></tr>`).join('');
+    blk.kind = 'Table';
+    blk.html = `<table class="toc-table">${thead}<tbody>${tbody}</tbody></table>`;
+    blk.text = (headerBlockIdx >= 0 ? 'အကြောင်းအရာ\tစာမျက်နှာ\n' : '') + twoColRows.map(r => r.join('\t')).join('\n');
+    if (headerBlockIdx >= 0 && headerBlockIdx < targetIdx) {
+      page.blocks.splice(headerBlockIdx, 1);
+      page.blocks.forEach((b, i) => { b.index = i + 1; });
+      selectedBlockIdx = targetIdx - 1;
+    } else {
+      selectedBlockIdx = targetIdx;
+    }
+    await saveBlocks();
+    return;
+  }
+
+  // Case 3: Flattened multi-row 3-column TOC inside a single block
   let rows = [];
   let firstIdx = -1;
   const reA = /([၀-၉0-9]{1,4}[။\.\)])\s+(.+?)\s+([၀-၉0-9]{1,4})(?=\s+[၀-၉0-9]{1,4}[။\.\)]\s|\s*$)/g;
@@ -1036,7 +1129,6 @@ async function formatSelectedAsToc() {
     rows.push([m[1].trim(), m[2].replace(/[\.\s…·_\-]+$/g, '').trim(), m[3].trim()]);
   }
 
-  // Pattern B: "<title> ၁၈၁။ <title> ၁၈၉။ ..."
   if (rows.length < 2) {
     rows = [];
     let body = flat;
@@ -1074,7 +1166,8 @@ async function formatSelectedAsToc() {
     }
   }
 
-  if (rows.length < 1) { alert('No numbered TOC rows detected in this block.'); return; }
+  if (rows.length < 1) { alert('No TOC rows detected in this block.'); return; }
+  pushUndoSnapshot();
   const prefix = flat.slice(0, Math.max(0, firstIdx)).trim();
   let thead = '';
   if (prefix.includes('စဉ်') && prefix.includes('စာမျက်နှာ')) {
