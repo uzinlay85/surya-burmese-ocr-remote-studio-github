@@ -205,6 +205,14 @@
   .fmt-row { display: flex; gap: 5px; flex-wrap: wrap; margin: 8px 0; }
   .fmt-btn { padding: 4px 9px; border: 1px solid var(--border); background: #fff; border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 600; }
   .fmt-btn:hover { background: #f3f4f6; }
+  .contents-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; border-radius: 7px; border-bottom: 1px solid #f0f2f4; font-size: 12px; }
+  .contents-row:hover { background: #f3f4f6; }
+  .contents-title { flex: 1; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .contents-acts { display: flex; gap: 3px; align-items: center; flex-shrink: 0; }
+  .c-act-btn { border: 1px solid #d0d7de; background: #fff; border-radius: 4px; padding: 1px 5px; font-size: 10px; cursor: pointer; font-weight: 600; color: #374151; }
+  .c-act-btn:hover { background: #e5e7eb; }
+  .c-act-btn.ch-on { background: #dbeafe; border-color: #3b82f6; color: #1d4ed8; }
+  .c-act-btn.sec-on { background: #f3e8ff; border-color: #a855f7; color: #6b21a8; }
 </style>
 </head>
 <body>
@@ -232,6 +240,7 @@
       <button class="dropdown-item" style="font-weight:600;color:#1d4ed8;" onclick="openExportModal()">Export Settings (Title / Author / Cover)…</button>
       <div style="border-top:1px solid #e5e7eb;margin:4px 0;"></div>
       <button class="dropdown-item" onclick="exportBook('docx')">Word (.docx — Pyidaungsu)</button>
+      <button class="dropdown-item" onclick="exportBook('chapters_zip')">Word Chapters (.zip — Pyidaungsu)</button>
       <button class="dropdown-item" onclick="exportBook('epub')">EPUB E-Book (.epub)</button>
       <button class="dropdown-item" onclick="exportBook('html')">HTML Document (.html)</button>
       <button class="dropdown-item" onclick="exportBook('md')">Markdown (.md)</button>
@@ -370,6 +379,9 @@
         <div style="display:flex;flex-direction:column;gap:6px;">
           <button class="btn" style="justify-content:center;font-size:12px;" onclick="openRunningHeadsModal()">Auto-Detect Headers / Footers</button>
           <button class="btn" style="justify-content:center;font-size:12px;" onclick="runSmartCheckScan()">Smart Check Scan (အမှားစစ်)</button>
+          <button class="btn" style="justify-content:center;font-size:12px;" onclick="runAutoClassifyHeadings()">Auto-Classify Chapters &amp; Sections</button>
+          <button class="btn" style="justify-content:center;font-size:12px;" onclick="runCleanFalseHeadings()">Clean False Headings</button>
+          <button class="btn" style="justify-content:center;font-size:12px;" onclick="openFindReplaceModal()">Global Find &amp; Replace…</button>
           <button class="btn" style="justify-content:center;font-size:12px;" onclick="runMyanmarNormalize()">Normalize Myanmar Unicode</button>
         </div>
         <div id="smartToolStatus" style="font-size:11px;color:var(--muted);margin-top:6px;"></div>
@@ -629,7 +641,17 @@ function renderPageList() {
       _lastListKey = cKey;
       el.innerHTML = headingEntries.map(h => {
         const cls = h.kind === 'Chapter' ? 'contents-h1' : (h.kind === 'Section' ? 'contents-h3' : 'contents-h2');
-        return `<div class="contents-item ${cls}" onclick="jumpToContentBlock(${h.page_num}, ${h.block_idx})"><span class="c-pg">p.${h.page_num}</span>${esc(h.text.slice(0, 55))}</div>`;
+        const chCls = h.kind === 'Chapter' ? 'c-act-btn ch-on' : 'c-act-btn';
+        const secCls = h.kind === 'Section' ? 'c-act-btn sec-on' : 'c-act-btn';
+        return `<div class="contents-row ${cls}">
+          <span class="contents-title" title="${escAttr(h.text)}" onclick="jumpToContentBlock(${h.page_num}, ${h.block_idx})">${esc(h.text.slice(0, 42))}</span>
+          <span class="contents-acts">
+            <span style="font-size:10px;color:var(--muted);margin-right:2px;">p.${h.page_num}</span>
+            <button type="button" class="${chCls}" title="Mark as Chapter Start (h1)" onclick="event.stopPropagation();setHeadingKindFromContents(${h.page_num},${h.block_idx},'Chapter')">Ch</button>
+            <button type="button" class="${secCls}" title="Mark as Section (h3)" onclick="event.stopPropagation();setHeadingKindFromContents(${h.page_num},${h.block_idx},'Section')">Sec</button>
+            <button type="button" class="c-act-btn" title="Not a heading (Paragraph)" onclick="event.stopPropagation();setHeadingKindFromContents(${h.page_num},${h.block_idx},'Paragraph')">×</button>
+          </span>
+        </div>`;
       }).join('') || '<div style="padding:14px;color:var(--muted);font-size:12px;">No Chapter / Heading / Section blocks yet.</div>';
     }
     return;
@@ -1469,6 +1491,73 @@ function jumpToContentBlock(pnum, blockIdx) {
   renderAll();
 }
 
+
+async function setHeadingKindFromContents(pnum, blockIdx, newKind) {
+  if (!currentBook) return;
+  const page = (currentBook.pages || []).find(p => p.page_num === pnum);
+  if (!page || !page.blocks || !page.blocks[blockIdx]) return;
+  const blk = page.blocks[blockIdx];
+  blk.kind = (blk.kind === newKind && newKind !== 'Paragraph') ? 'Heading' : newKind;
+  currentBook = await api(`/api/books/${currentBook.id}/pages/${pnum}/update`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ blocks: page.blocks })
+  });
+  _lastListKey = '';
+  renderAll();
+  showToast(`Page ${pnum}: set to ${blk.kind}`);
+}
+
+async function runAutoClassifyHeadings() {
+  if (!currentBook) return;
+  const st = document.getElementById('smartToolStatus');
+  if (st) st.textContent = 'Classifying Chapters & Sections…';
+  const res = await api(`/api/books/${currentBook.id}/auto-classify-headings`, { method: 'POST' });
+  currentBook = await api(`/api/books/${currentBook.id}`);
+  _lastListKey = '';
+  renderAll();
+  const s = res.stats || {};
+  const msg = `Chapters: ${s.chapters||0}, Headings: ${s.headings||0}, Sections: ${s.sections||0}, Cleaned: ${s.cleaned||0}`;
+  if (st) st.textContent = msg;
+  showToast(msg, 3500);
+}
+
+async function runCleanFalseHeadings() {
+  if (!currentBook) return;
+  const res = await api(`/api/books/${currentBook.id}/clean-false-headings`, { method: 'POST' });
+  currentBook = await api(`/api/books/${currentBook.id}`);
+  _lastListKey = '';
+  renderAll();
+  showToast(`Converted ${res.cleaned || 0} false headings to Paragraph`);
+}
+
+function openFindReplaceModal() {
+  document.getElementById('findReplaceModal').style.display = 'flex';
+}
+function closeFindReplaceModal() {
+  document.getElementById('findReplaceModal').style.display = 'none';
+}
+async function runFindReplace(previewOnly) {
+  if (!currentBook) return;
+  const find = document.getElementById('frFind').value;
+  const replace = document.getElementById('frReplace').value;
+  const box = document.getElementById('frPreviewBox');
+  if (!find) { box.textContent = 'ရှာလိုသော စာသားကို ထည့်ပေးပါ။'; return; }
+  const res = await api(`/api/books/${currentBook.id}/find-replace`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ find, replace, preview: previewOnly })
+  });
+  if (previewOnly) {
+    const samples = (res.samples || []).map(s => `<div><b>p.${s.page_num}:</b> …${esc(s.snippet)}…</div>`).join('');
+    box.innerHTML = `<div><b>တွေ့ရှိမှု:</b> စုစုပေါင်း ${res.matches} နေရာ (စာမျက်နှာ ${res.pages} ခု)</div>${samples || '<div style="margin-top:4px;">Match မတွေ့ပါ။</div>'}`;
+  } else {
+    currentBook = await api(`/api/books/${currentBook.id}`);
+    _lastListKey = '';
+    renderAll();
+    box.innerHTML = `<div style="color:#15803d;font-weight:600;">✓ ${res.matches} နေရာ (${res.replaced} blocks) အစားထိုးပြင်ဆင်ပြီးပါပြီ။</div>`;
+    showToast(`Replaced ${res.matches} occurrences`);
+  }
+}
+
 </script>
 
 <script>
@@ -1687,6 +1776,27 @@ async function applySelectedRunningHeads() {
   }
 }
 </script>
+
+
+<div id="findReplaceModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:65;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:12px;width:540px;max-width:94vw;padding:20px 22px;box-shadow:0 16px 40px rgba(0,0,0,.22);">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <h3 style="margin:0;font-size:16px;">Global Find &amp; Replace (စာအုပ်တစ်အုပ်လုံး)</h3>
+      <button class="btn" onclick="closeFindReplaceModal()">Close</button>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px;">
+      <input id="frFind" type="text" placeholder="ရှာလိုသော စာသား (ဥပမာ ပဋ္ဌမ)" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;">
+      <input id="frReplace" type="text" placeholder="အစားထိုးမည့် စာသား (ဥပမာ ပဌမ)" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;">
+    </div>
+    <div id="frPreviewBox" style="max-height:160px;overflow-y:auto;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px;font-size:12px;color:#334155;margin-bottom:12px;">
+      စာသားထည့်ပြီး Preview နှိပ်စစ်ကြည့်နိုင်ပါသည်။
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;">
+      <button class="btn" onclick="runFindReplace(true)">Preview Matches</button>
+      <button class="btn btn-primary" onclick="runFindReplace(false)">Replace All</button>
+    </div>
+  </div>
+</div>
 
 <div class="toast-bar" id="toastBar"></div>
 </body>

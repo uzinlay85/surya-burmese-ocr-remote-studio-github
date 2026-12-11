@@ -258,3 +258,102 @@ def get_book_contents(book: dict) -> List[dict]:
     for e in entries:
         e["similar_count"] = sig_counts[e["signature"]]
     return entries
+
+_NUMERIC_ONLY_RE = re.compile(r"^[0-9၀-၉\s\-\(\)\[\]\.။,]+$")
+
+
+def clean_false_headings(book: dict) -> int:
+    """Convert numeric-only, very long (>110 chars), or punctuation-only headings back to Paragraph."""
+    changed = 0
+    for p in book.get("pages", []):
+        for b in p.get("blocks") or []:
+            if b.get("excluded"):
+                continue
+            if b.get("kind") in HEADING_KINDS:
+                txt = re.sub(r"\s+", " ", (b.get("text") or "")).strip()
+                if not txt or _NUMERIC_ONLY_RE.match(txt) or len(txt) > 110:
+                    b["kind"] = "Paragraph"
+                    changed += 1
+    return changed
+
+
+def auto_classify_headings_by_bbox(book: dict) -> dict:
+    """Classify Chapter (h1) vs Heading (h2) vs Section (h3) using bbox height and alignment, and clean false headings."""
+    cleaned = clean_false_headings(book)
+    heights = []
+    candidates = []
+    for p in book.get("pages", []):
+        if p.get("mode") == "skip":
+            continue
+        for b in p.get("blocks") or []:
+            if b.get("excluded") or b.get("kind") not in HEADING_KINDS:
+                continue
+            bbox = b.get("bbox") or [0, 0, 1000, 1000]
+            h = max(1, (bbox[3] - bbox[1]) if len(bbox) >= 4 else 30)
+            txt = re.sub(r"\s+", " ", (b.get("text") or "")).strip()
+            lines = max(1, len((b.get("text") or "").splitlines()))
+            line_h = h / lines
+            heights.append(line_h)
+            candidates.append((b, line_h, txt))
+
+    if not candidates:
+        return {"cleaned": cleaned, "chapters": 0, "headings": 0, "sections": 0}
+
+    sorted_h = sorted(heights)
+    p75 = sorted_h[int(len(sorted_h) * 0.72)] if len(sorted_h) >= 4 else sorted_h[-1]
+    p35 = sorted_h[int(len(sorted_h) * 0.35)] if len(sorted_h) >= 4 else sorted_h[0]
+
+    ch_cnt = h_cnt = sec_cnt = 0
+    for b, lh, txt in candidates:
+        is_chapter_word = any(k in txt for k in ("အခန်း", "ပိုင်း", "ကဏ္ဍ", "နိဒါန်း", "မာတိကာ", "နိဂုံး"))
+        if (lh >= p75 and b.get("align") == "center") or (is_chapter_word and lh >= p35):
+            b["kind"] = "Chapter"
+            ch_cnt += 1
+        elif lh <= p35 and len(sorted_h) >= 4 and p75 > p35 * 1.15:
+            b["kind"] = "Section"
+            sec_cnt += 1
+        else:
+            b["kind"] = "Heading"
+            h_cnt += 1
+
+    return {"cleaned": cleaned, "chapters": ch_cnt, "headings": h_cnt, "sections": sec_cnt}
+
+
+def global_find_replace(book: dict, find_text: str, replace_text: str, preview_only: bool = False) -> dict:
+    """Find (and optionally replace) text across all active blocks in a book."""
+    if not find_text:
+        return {"matches": 0, "pages": 0, "samples": [], "replaced": 0}
+    matches = 0
+    pages_hit = set()
+    samples = []
+    replaced_blocks = 0
+    for p in book.get("pages", []):
+        pnum = p.get("page_num", 0)
+        page_changed = False
+        for b in p.get("blocks") or []:
+            if b.get("excluded"):
+                continue
+            txt = b.get("text") or ""
+            cnt = txt.count(find_text)
+            if cnt > 0:
+                matches += cnt
+                pages_hit.add(pnum)
+                if len(samples) < 8:
+                    idx = txt.find(find_text)
+                    lo = max(0, idx - 22)
+                    hi = min(len(txt), idx + len(find_text) + 22)
+                    samples.append({"page_num": pnum, "snippet": txt[lo:hi].replace("\n", " ")})
+                if not preview_only:
+                    b["text"] = txt.replace(find_text, replace_text)
+                    if b.get("html") and "<table" not in b["html"].lower():
+                        b["html"] = b["html"].replace(find_text, replace_text)
+                    replaced_blocks += 1
+                    page_changed = True
+        if page_changed and not preview_only:
+            p["edited"] = True
+    return {
+        "matches": matches,
+        "pages": len(pages_hit),
+        "samples": samples,
+        "replaced": replaced_blocks,
+    }

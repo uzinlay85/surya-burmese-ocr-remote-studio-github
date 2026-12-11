@@ -300,7 +300,7 @@ def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
 
 
 def export_epub_bytes(book: dict, pages_dir: Path | None = None) -> bytes:
-    """Pure-Python EPUB 3 exporter with Burmese UTF-8 XHTML, chapter hierarchy, and populated TOC."""
+    """Pure-Python EPUB 3 exporter with Burmese UTF-8 XHTML, multi-file chapter splitting, and TOC."""
     title = html.escape(_xml_clean(book.get("title", "OCR Book")))
     author_clean = _xml_clean(book.get("author", "")).strip()
     author_xml = f"<dc:creator>{html.escape(author_clean)}</dc:creator>" if author_clean else ""
@@ -315,7 +315,9 @@ def export_epub_bytes(book: dict, pages_dir: Path | None = None) -> bytes:
     cover_manifest_xml = '<item id="cover-img" href="cover.png" media-type="image/png" properties="cover-image"/>' if cover_bytes else ""
     book_id = book.get("id", "surya-book")
 
-    sections: List[str] = []
+    chapters: List[tuple[str, List[str]]] = []
+    cur_title = title
+    cur_items: List[str] = [f"<h1>{title}</h1>"]
     toc_items: List[str] = []
     h_idx = 0
 
@@ -325,46 +327,46 @@ def export_epub_bytes(book: dict, pages_dir: Path | None = None) -> bytes:
         blocks = _active_blocks(p)
         if not blocks:
             continue
-        items = []
         for b in blocks:
             kind = b.get("kind", "Paragraph")
             raw_html = b.get("html", "")
             txt = html.escape(_xml_clean(b.get("text", "").strip()))
             if "<table" in raw_html.lower():
-                items.append(raw_html)
+                cur_items.append(raw_html)
             elif kind == "Chapter" and txt:
-                h_idx += 1
-                hid = f"ch-{h_idx}"
-                items.append(f'<h1 id="{hid}" class="chapter-break">{txt}</h1>')
-                toc_items.append(f'<li><a href="content.xhtml#{hid}">{txt}</a></li>')
+                if len(cur_items) > 1 or chapters:
+                    chapters.append((cur_title, cur_items))
+                cur_title = txt
+                ch_file = f"ch_{len(chapters) + 1:03d}.xhtml"
+                cur_items = [f'<h1 id="ch-top">{txt}</h1>']
+                toc_items.append(f'<li><a href="{ch_file}#ch-top">{txt}</a></li>')
             elif kind == "Heading" and txt:
                 h_idx += 1
-                hid = f"ch-{h_idx}"
-                items.append(f'<h2 id="{hid}">{txt}</h2>')
-                toc_items.append(f'<li><a href="content.xhtml#{hid}">{txt}</a></li>')
+                hid = f"h-{h_idx}"
+                ch_file = f"ch_{len(chapters) + 1:03d}.xhtml"
+                cur_items.append(f'<h2 id="{hid}">{txt}</h2>')
+                toc_items.append(f'<li><a href="{ch_file}#{hid}">{txt}</a></li>')
             elif kind == "Section" and txt:
-                items.append(f"<h3>{txt}</h3>")
+                cur_items.append(f"<h3>{txt}</h3>")
             elif kind == "Bold text" and txt:
-                items.append(f"<p><b>{txt.replace(chr(10), '<br/>')}</b></p>")
+                cur_items.append(f"<p><b>{txt.replace(chr(10), '<br/>')}</b></p>")
             elif kind == "Italic text" and txt:
-                items.append(f"<p><i>{txt.replace(chr(10), '<br/>')}</i></p>")
+                cur_items.append(f"<p><i>{txt.replace(chr(10), '<br/>')}</i></p>")
             elif txt:
-                items.append(f"<p>{_render_inline_html(b)}</p>")
-        if items:
-            sections.append("\n".join(items))
+                cur_items.append(f"<p>{_render_inline_html(b)}</p>")
 
-    toc_list_html = "\n".join(toc_items) if toc_items else f'<li><a href="content.xhtml">{title}</a></li>'
+    if cur_items:
+        chapters.append((cur_title, cur_items))
 
-    chapter_xhtml = f"""<?xml version="1.0" encoding="utf-8"?>
-<!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="my">
-<head><title>{title}</title><link rel="stylesheet" href="style.css"/></head>
-<body>
-<h1>{title}</h1>
-{"".join(sections)}
-</body>
-</html>
-"""
+    manifest_items = []
+    spine_items = []
+    for idx, (ct, _) in enumerate(chapters, 1):
+        fname = f"ch_{idx:03d}.xhtml"
+        manifest_items.append(f'<item id="ch{idx}" href="{fname}" media-type="application/xhtml+xml"/>')
+        spine_items.append(f'<itemref idref="ch{idx}"/>')
+
+    toc_list_html = "\n".join(toc_items) if toc_items else f'<li><a href="ch_001.xhtml">{title}</a></li>'
+
     nav_xhtml = f"""<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
@@ -372,6 +374,7 @@ def export_epub_bytes(book: dict, pages_dir: Path | None = None) -> bytes:
 <body><nav epub:type="toc"><h1>Contents</h1><ol>{toc_list_html}</ol></nav></body>
 </html>
 """
+    manifest_str = "\n    ".join(manifest_items)
     content_opf = f"""<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -382,11 +385,11 @@ def export_epub_bytes(book: dict, pages_dir: Path | None = None) -> bytes:
   </metadata>
   <manifest>
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
-    <item id="content" href="content.xhtml" media-type="application/xhtml+xml"/>
+    {manifest_str}
     <item id="css" href="style.css" media-type="text/css"/>
     {cover_manifest_xml}
   </manifest>
-  <spine><itemref idref="content"/></spine>
+  <spine>{" ".join(spine_items)}</spine>
 </package>
 """
     container_xml = """<?xml version="1.0" encoding="UTF-8"?>
@@ -394,7 +397,7 @@ def export_epub_bytes(book: dict, pages_dir: Path | None = None) -> bytes:
   <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
 </container>
 """
-    style_css = 'body { font-family: "Pyidaungsu", "Noto Sans Myanmar", serif; line-height: 1.8; }\nh1, h2, h3 { font-weight: bold; }\nh1.chapter-break { page-break-before: always; }\n'
+    style_css = 'body { font-family: "Pyidaungsu", "Noto Sans Myanmar", serif; line-height: 1.8; }\nh1, h2, h3 { font-weight: bold; }\n'
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
@@ -402,8 +405,68 @@ def export_epub_bytes(book: dict, pages_dir: Path | None = None) -> bytes:
         zf.writestr("META-INF/container.xml", container_xml, compress_type=zipfile.ZIP_DEFLATED)
         zf.writestr("OEBPS/content.opf", content_opf, compress_type=zipfile.ZIP_DEFLATED)
         zf.writestr("OEBPS/nav.xhtml", nav_xhtml, compress_type=zipfile.ZIP_DEFLATED)
-        zf.writestr("OEBPS/content.xhtml", chapter_xhtml, compress_type=zipfile.ZIP_DEFLATED)
+        for idx, (ct, items) in enumerate(chapters, 1):
+            items_str = "\n".join(items)
+            ch_xhtml = f"""<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="my">
+<head><title>{ct}</title><link rel="stylesheet" href="style.css"/></head>
+<body>
+{items_str}
+</body>
+</html>
+"""
+            zf.writestr(f"OEBPS/ch_{idx:03d}.xhtml", ch_xhtml, compress_type=zipfile.ZIP_DEFLATED)
         zf.writestr("OEBPS/style.css", style_css, compress_type=zipfile.ZIP_DEFLATED)
         if cover_bytes:
             zf.writestr("OEBPS/cover.png", cover_bytes, compress_type=zipfile.ZIP_STORED)
+    return buf.getvalue()
+
+
+def export_chapters_docx_zip(book: dict, pages_dir: Path) -> bytes:
+    """Split book at Chapter (h1) blocks and export each chapter as a separate Pyidaungsu .docx inside a ZIP."""
+    chapters: List[tuple[str, List[dict]]] = []
+    cur_title = "00_Front_Matter"
+    cur_pages: List[dict] = []
+
+    for p in book.get("pages", []):
+        if p.get("mode") == "skip":
+            continue
+        if p.get("mode") == "picture":
+            cur_pages.append(p)
+            continue
+        blocks = _active_blocks(p)
+        cur_page_blocks: List[dict] = []
+        for b in blocks:
+            if b.get("kind") == "Chapter" and (b.get("text") or "").strip():
+                if cur_page_blocks:
+                    p_copy = dict(p)
+                    p_copy["blocks"] = cur_page_blocks
+                    cur_pages.append(p_copy)
+                    cur_page_blocks = []
+                if cur_pages:
+                    chapters.append((cur_title, cur_pages))
+                safe_t = re.sub(r'[\\/:*?"<>|\s]+', "_", (b.get("text") or "").strip())[:40]
+                cur_title = f"{len(chapters) + 1:02d}_{safe_t}"
+                cur_pages = []
+            cur_page_blocks.append(b)
+        if cur_page_blocks:
+            p_copy = dict(p)
+            p_copy["blocks"] = cur_page_blocks
+            cur_pages.append(p_copy)
+
+    if cur_pages:
+        chapters.append((cur_title, cur_pages))
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for idx, (cname, cpages) in enumerate(chapters, 1):
+            sub_book = {
+                "title": cname.replace("_", " "),
+                "author": book.get("author", ""),
+                "cover_page": book.get("cover_page") if idx == 1 else 0,
+                "pages": cpages,
+            }
+            docx_bytes = export_docx_bytes(sub_book, pages_dir)
+            zf.writestr(f"{cname}.docx", docx_bytes)
     return buf.getvalue()

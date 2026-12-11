@@ -211,40 +211,71 @@ def ocr_image_via_llama(
     timeout: int = 240,
 ) -> tuple[str, List[OCRBlock]]:
     mime, b64 = encode_image_b64(image_path, max_side=max_side)
-    payload = {
-        "model": "surya-ocr-burmese",
-        "temperature": 0.0,
-        "max_tokens": max_tokens,
-        "messages": [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
-                    {"type": "text", "text": SURYA_PROMPT},
-                ],
-            }
-        ],
-    }
-    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    _LOOP_TAIL_RE = re.compile(r"(.{20,100}?)\1{3,}$", re.DOTALL)
     headers = {"Content-Type": "application/json", "User-Agent": "SuryaRemoteStudio/1.0"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key.strip()}"
-    req = urllib.request.Request(
-        f"{base_url.rstrip('/')}/v1/chat/completions",
-        data=data,
-        headers=headers,
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        err = exc.read().decode("utf-8", errors="replace")[:300]
-        raise RuntimeError(f"llama-server HTTP {exc.code}: {err}") from exc
 
-    choices = body.get("choices") or []
-    if not choices:
-        raise RuntimeError("llama-server returned no choices.")
-    raw_html = (choices[0].get("message") or {}).get("content") or ""
+    def _stream_once(temp: float) -> tuple[str, bool]:
+        payload = {
+            "model": "surya-ocr-burmese",
+            "temperature": temp,
+            "max_tokens": max_tokens,
+            "stream": True,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
+                        {"type": "text", "text": SURYA_PROMPT},
+                    ],
+                }
+            ],
+        }
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            f"{base_url.rstrip('/')}/v1/chat/completions",
+            data=data,
+            headers=headers,
+            method="POST",
+        )
+        chunks = []
+        total_len = 0
+        next_chk = 250
+        aborted_loop = False
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                for raw_line in resp:
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    payload_str = line[5:].strip()
+                    if payload_str == "[DONE]":
+                        break
+                    try:
+                        evt = json.loads(payload_str)
+                    except Exception:
+                        continue
+                    delta = ((evt.get("choices") or [{}])[0].get("delta") or {}).get("content") or ""
+                    if delta:
+                        chunks.append(delta)
+                        total_len += len(delta)
+                        if total_len >= next_chk:
+                            next_chk = total_len + 180
+                            tail = "".join(chunks)[-420:]
+                            if _LOOP_TAIL_RE.search(tail):
+                                aborted_loop = True
+                                break
+        except urllib.error.HTTPError as exc:
+            err = exc.read().decode("utf-8", errors="replace")[:300]
+            raise RuntimeError(f"llama-server HTTP {exc.code}: {err}") from exc
+        out = "".join(chunks)
+        if aborted_loop:
+            out = _LOOP_TAIL_RE.sub(r"\1", out)
+        return out, aborted_loop
+
+    raw_html, was_loop = _stream_once(0.0)
+    if was_loop and len(raw_html) < 200:
+        raw_html, _ = _stream_once(0.15)
     blocks = parse_surya_html(raw_html)
     return raw_html, blocks

@@ -14,6 +14,7 @@ import webbrowser
 from .book_store import BookManager
 from .exporters import (
     export_docx_bytes,
+    export_chapters_docx_zip,
     export_epub_bytes,
     export_html,
     export_markdown,
@@ -151,7 +152,11 @@ def make_handler(manager: BookManager):
                         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                         f"{stem}.docx",
                     )
-                elif fmt == "epub":
+                elif fmt == "chapters_zip":
+                    data = export_chapters_docx_zip(book, manager.book_dir(book_id) / "pages")
+                    self._send_bytes(data, "application/zip", f"{safe_name}_chapters.zip")
+                    return
+                if fmt == "epub":
                     data = export_epub_bytes(book, manager.book_dir(book_id) / "pages")
                     self._send_bytes(data, "application/epub+zip", f"{stem}.epub")
                 elif fmt == "html":
@@ -266,6 +271,23 @@ def make_handler(manager: BookManager):
                 if action == "rescan-check":
                     res = manager.rescan_book_quality(book_id)
                     self._send_json(res or {"error": "Not found"}, status=200 if res else 404)
+                    return
+                if action == "auto-classify-headings":
+                    res = manager.auto_classify_headings(book_id)
+                    self._send_json(res or {"error": "Not found"}, 200 if res else 404)
+                    return
+                if action == "clean-false-headings":
+                    res = manager.clean_false_headings_book(book_id)
+                    self._send_json(res or {"error": "Not found"}, 200 if res else 404)
+                    return
+                if action == "find-replace":
+                    res = manager.find_replace_book(
+                        book_id,
+                        body.get("find", ""),
+                        body.get("replace", ""),
+                        preview_only=bool(body.get("preview", False)),
+                    )
+                    self._send_json(res or {"error": "Not found"}, 200 if res else 404)
                     return
                 if action == "apply-similar-heading":
                     res = manager.apply_heading_kind_like_this(book_id, body.get("signature", ""), body.get("kind", "Heading"))

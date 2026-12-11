@@ -20,7 +20,10 @@ from .myanmar_tools import (
     detect_running_heads,
     is_page_number_block,
     normalize_myanmar_unicode,
+    auto_classify_headings_by_bbox,
+    clean_false_headings,
     get_book_contents,
+    global_find_replace,
     heading_pattern_signature,
     scan_book_quality,
 )
@@ -532,3 +535,31 @@ class BookManager:
                 if updated:
                     self._save(book_id)
             return {"updated": updated, "contents": get_book_contents(book)}
+
+    def auto_classify_headings(self, book_id: str) -> Optional[dict]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return None
+            stats = auto_classify_headings_by_bbox(book)
+            self._save(book_id)
+            return {"stats": stats, "contents": get_book_contents(book)}
+
+    def clean_false_headings_book(self, book_id: str) -> Optional[dict]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return None
+            cnt = clean_false_headings(book)
+            self._save(book_id)
+            return {"cleaned": cnt, "contents": get_book_contents(book)}
+
+    def find_replace_book(self, book_id: str, find_text: str, replace_text: str, preview_only: bool = False) -> Optional[dict]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return None
+            res = global_find_replace(book, find_text, replace_text, preview_only=preview_only)
+            if not preview_only and res.get("replaced"):
+                self._save(book_id)
+            return res
