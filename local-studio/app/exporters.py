@@ -20,10 +20,17 @@ def _xml_clean(s: str) -> str:
     return normalize_myanmar_unicode(_XML_BAD_RE.sub('', s or ''))
 
 
-def _active_blocks(page: dict) -> List[dict]:
+def _active_blocks(page: dict, skip_scanned_hf: bool = True) -> List[dict]:
     if page.get("mode") == "skip":
         return []
-    return [b for b in page.get("blocks", []) if not b.get("excluded")]
+    out = []
+    for b in page.get("blocks", []):
+        if b.get("excluded"):
+            continue
+        if skip_scanned_hf and b.get("kind") in ("Page Header", "Page Footer"):
+            continue
+        out.append(b)
+    return out
 
 
 def _render_inline_html(b: dict) -> str:
@@ -294,6 +301,76 @@ def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
                 _add_formatted_docx_paragraph(doc, txt, raw_html=raw_html)
             has_body_content = True
 
+    # Apply Word Running Header, Footer & Page Numbering
+    h_mode = book.get("header_mode", "none")
+    h_text = _xml_clean(book.get("title", "") if h_mode == "title" else (book.get("header_text", "") if h_mode == "custom" else "")).strip()
+    f_text = _xml_clean(book.get("footer_text", "")).strip()
+    p_pos = book.get("page_num_pos", "none")
+    p_fmt = book.get("page_num_fmt", "myanmar")
+
+    if h_text or f_text or (p_pos and p_pos != "none"):
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        from docx.oxml import OxmlElement
+        from docx.shared import RGBColor
+
+        sec = doc.sections[0]
+        sec.different_first_page_header_footer = True
+
+        # Set page number format (myanmar or decimal) on sectPr
+        if p_pos and p_pos != "none":
+            sectPr = sec._sectPr
+            pgNumType = sectPr.find(qn("w:pgNumType"))
+            if pgNumType is None:
+                pgNumType = OxmlElement("w:pgNumType")
+                sectPr.append(pgNumType)
+            pgNumType.set(qn("w:fmt"), "myanmar" if p_fmt == "myanmar" else "decimal")
+
+        def _append_page_field(paragraph):
+            fld = OxmlElement("w:fldSimple")
+            fld.set(qn("w:instr"), "PAGE")
+            r = OxmlElement("w:r")
+            rPr_f = OxmlElement("w:rPr")
+            rF = OxmlElement("w:rFonts")
+            for a in ("w:ascii", "w:hAnsi", "w:cs", "w:eastAsia"):
+                rF.set(qn(a), "Pyidaungsu")
+            rPr_f.append(rF)
+            sz = OxmlElement("w:sz")
+            sz.set(qn("w:val"), "20")
+            rPr_f.append(sz)
+            r.append(rPr_f)
+            t = OxmlElement("w:t")
+            t.text = "1"
+            r.append(t)
+            fld.append(r)
+            paragraph._p.append(fld)
+
+        if h_text or p_pos == "top_right":
+            hp = sec.header.paragraphs[0]
+            hp.alignment = WD_ALIGN_PARAGRAPH.RIGHT if p_pos == "top_right" and not h_text else WD_ALIGN_PARAGRAPH.CENTER
+            if h_text:
+                hr = hp.add_run(h_text + ("   |   " if p_pos == "top_right" else ""))
+                hr.font.name = "Pyidaungsu"
+                hr.font.size = Pt(10)
+                hr.font.color.rgb = RGBColor(0x55, 0x55, 0x55)
+            if p_pos == "top_right":
+                _append_page_field(hp)
+
+        if f_text or p_pos in ("bottom_center", "bottom_right"):
+            fp = sec.footer.paragraphs[0]
+            if p_pos == "bottom_right" and not f_text:
+                fp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            elif p_pos == "bottom_center" or not f_text:
+                fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            else:
+                fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            if f_text:
+                fr = fp.add_run(f_text + ("   |   " if p_pos in ("bottom_center", "bottom_right") else ""))
+                fr.font.name = "Pyidaungsu"
+                fr.font.size = Pt(10)
+                fr.font.color.rgb = RGBColor(0x55, 0x55, 0x55)
+            if p_pos in ("bottom_center", "bottom_right"):
+                _append_page_field(fp)
+
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
@@ -465,6 +542,11 @@ def export_chapters_docx_zip(book: dict, pages_dir: Path) -> bytes:
                 "title": cname.replace("_", " "),
                 "author": book.get("author", ""),
                 "cover_page": book.get("cover_page") if idx == 1 else 0,
+                "header_mode": book.get("header_mode", "none"),
+                "header_text": book.get("header_text", ""),
+                "footer_text": book.get("footer_text", ""),
+                "page_num_pos": book.get("page_num_pos", "none"),
+                "page_num_fmt": book.get("page_num_fmt", "myanmar"),
                 "pages": cpages,
             }
             docx_bytes = export_docx_bytes(sub_book, pages_dir)

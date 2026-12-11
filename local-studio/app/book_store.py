@@ -433,7 +433,17 @@ class BookManager:
         shutil.rmtree(self.book_dir(book_id), ignore_errors=True)
 
     def update_book_metadata(
-        self, book_id: str, title: Optional[str] = None, author: Optional[str] = None, cover_page: Optional[int] = None
+        self,
+        book_id: str,
+        title: Optional[str] = None,
+        author: Optional[str] = None,
+        cover_page: Optional[int] = None,
+        header_mode: Optional[str] = None,
+        header_text: Optional[str] = None,
+        footer_text: Optional[str] = None,
+        page_num_pos: Optional[str] = None,
+        page_num_fmt: Optional[str] = None,
+        skip_scanned_hf: Optional[bool] = None,
     ) -> Optional[dict]:
         with self._lock:
             book = self._books.get(book_id)
@@ -445,6 +455,18 @@ class BookManager:
                 book["author"] = author.strip()
             if cover_page is not None:
                 book["cover_page"] = int(cover_page)
+            if header_mode is not None:
+                book["header_mode"] = header_mode
+            if header_text is not None:
+                book["header_text"] = header_text.strip()
+            if footer_text is not None:
+                book["footer_text"] = footer_text.strip()
+            if page_num_pos is not None:
+                book["page_num_pos"] = page_num_pos
+            if page_num_fmt is not None:
+                book["page_num_fmt"] = page_num_fmt
+            if skip_scanned_hf is not None:
+                book["skip_scanned_hf"] = bool(skip_scanned_hf)
             self._save(book_id)
             return self.get_book(book_id)
 
