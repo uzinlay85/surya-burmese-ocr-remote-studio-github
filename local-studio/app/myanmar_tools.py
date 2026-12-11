@@ -63,18 +63,24 @@ def normalize_myanmar_unicode(text: str) -> str:
 
 
 def _has_repetition_loop(text: str) -> bool:
-    """Detect classic VLM hallucination loops where a phrase repeats 4+ times consecutively."""
-    if not text or len(text) < 80:
+    """Detect VLM hallucination loops: 60+ char repeats, sentence repeats (incl. Myanmar ။ without space), and tail loops."""
+    if not text or len(text) < 60:
         return False
-    # Check repeated 12..80-char substrings occurring 4+ times back-to-back
+    # 1. Repeated 12..80-char substrings occurring 4+ times back-to-back
     if re.search(r"(.{12,80}?)\1{3,}", text, flags=re.DOTALL):
         return True
-    # Check if the same non-empty line repeats 5+ times on a single page
-    lines = [ln.strip() for ln in text.splitlines() if len(ln.strip()) >= 8]
-    if lines:
-        most_common_cnt = Counter(lines).most_common(1)[0][1]
-        if most_common_cnt >= 5:
+    # 2. Long repeated substrings (60+ chars) occurring 2+ times back-to-back
+    if len(text) >= 120 and re.search(r"(.{60,}?)\1+", text, flags=re.DOTALL):
+        return True
+    # 3. Repeated sentences split on Myanmar/CJK/Latin punctuation (even without trailing space)
+    sentences = [s.strip() for s in re.split(r"[။၊.!?\n]+", text) if len(s.strip()) >= 15]
+    if sentences:
+        if Counter(sentences).most_common(1)[0][1] >= 3:
             return True
+    # 4. Same non-empty line repeating 5+ times on a single page
+    lines = [ln.strip() for ln in text.splitlines() if len(ln.strip()) >= 8]
+    if lines and Counter(lines).most_common(1)[0][1] >= 5:
+        return True
     return False
 
 
@@ -204,3 +210,51 @@ def detect_running_heads(book: dict, min_pages: int = 3) -> List[dict]:
             }
         )
     return results
+
+HEADING_KINDS = ("Chapter", "Heading", "Section")
+
+
+def heading_pattern_signature(text: str) -> str:
+    """Normalize numbers and whitespace so 'အခန်း ( ၃ )' and 'အခန်း ( ၁၂ )' share a signature."""
+    t = re.sub(r"\s+", " ", (text or "")).strip()
+    if not t:
+        return ""
+    # Replace Myanmar/Arabic digits with #
+    sig = re.sub(r"[0-9၀-၉]+", "#", t)
+    # If there is a separator like —, -, : after a short numbered prefix (e.g. 'အခန်း ( # ) — Title'),
+    # keep the prefix pattern if prefix itself contains #
+    m = re.match(r"^([^—\-:]{2,30}?#[^—\-:]{0,10})\s*[—\-:]", sig)
+    if m:
+        return m.group(1).strip()
+    return sig
+
+
+def get_book_contents(book: dict) -> List[dict]:
+    """Return all active heading blocks across the book with pattern similarity counts."""
+    entries: List[dict] = []
+    sig_counts: Counter = Counter()
+    for p in book.get("pages", []):
+        if p.get("mode") == "skip":
+            continue
+        pnum = p.get("page_num", 0)
+        for idx, b in enumerate(p.get("blocks") or []):
+            if b.get("excluded"):
+                continue
+            kind = b.get("kind", "Paragraph")
+            if kind not in HEADING_KINDS:
+                continue
+            txt = re.sub(r"\s+", " ", (b.get("text") or "")).strip()
+            if not txt:
+                continue
+            sig = heading_pattern_signature(txt)
+            sig_counts[sig] += 1
+            entries.append({
+                "page_num": pnum,
+                "block_idx": idx,
+                "kind": kind,
+                "text": txt,
+                "signature": sig,
+            })
+    for e in entries:
+        e["similar_count"] = sig_counts[e["signature"]]
+    return entries

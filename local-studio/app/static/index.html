@@ -195,6 +195,16 @@
   .book-list-box { width: 520px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
   .book-row { display: flex; align-items: center; justify-content: space-between; padding: 8px; border-radius: 8px; cursor: pointer; }
   .book-row:hover { background: #f6f8fa; }
+  .contents-item { padding: 7px 10px; border-radius: 7px; cursor: pointer; font-size: 12px; border-bottom: 1px solid #f0f2f4; }
+  .contents-item:hover { background: #f3f4f6; }
+  .contents-item .c-pg { float: right; font-size: 10px; color: var(--muted); }
+  .contents-h1 { font-weight: 700; color: #111827; }
+  .contents-h2 { font-weight: 600; padding-left: 14px; color: #1f2937; }
+  .contents-h3 { font-weight: 500; padding-left: 24px; color: #4b5563; }
+  .toast-bar { position: fixed; bottom: 18px; right: 20px; background: #1f2937; color: #fff; padding: 9px 14px; border-radius: 9px; font-size: 12.5px; z-index: 90; box-shadow: 0 6px 20px rgba(0,0,0,.22); display: none; }
+  .fmt-row { display: flex; gap: 5px; flex-wrap: wrap; margin: 8px 0; }
+  .fmt-btn { padding: 4px 9px; border: 1px solid var(--border); background: #fff; border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 600; }
+  .fmt-btn:hover { background: #f3f4f6; }
 </style>
 </head>
 <body>
@@ -212,6 +222,8 @@
     <div class="prog-label" id="progLabel">Reading 0 of 0</div>
     <div class="prog-bar"><div class="prog-fill" id="progFill"></div></div>
   </div>
+  <button class="btn" id="btnUndo" style="display:none;" title="Undo (Ctrl+Z)" onclick="undoAction()">↶ Undo</button>
+  <button class="btn" id="btnRedo" style="display:none;" title="Redo (Ctrl+Shift+Z)" onclick="redoAction()">↷ Redo</button>
   <button class="btn" id="btnModels" onclick="openModelsModal()">Colab GPU URL</button>
   <button class="btn" id="btnPause" style="display:none;">Pause</button>
   <div class="dropdown" id="exportWrap" style="display:none;">
@@ -250,6 +262,7 @@
   <div class="pane">
     <div class="filter-pills">
       <button class="pill active" data-filter="all" onclick="setFilter('all')">All <span id="cntAll">0</span></button>
+      <button class="pill" data-filter="contents" onclick="setFilter('contents')">Contents <span id="cntContents">0</span></button>
       <button class="pill" data-filter="check" onclick="setFilter('check')">Check <span id="cntCheck">0</span></button>
       <button class="pill" data-filter="edited" onclick="setFilter('edited')">Edited <span id="cntEdited">0</span></button>
     </div>
@@ -321,14 +334,26 @@
           <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Kind</div>
           <select class="field" id="blkKind" onchange="updateSelectedBlockKind(this.value)">
             <option>Paragraph</option>
+            <option>Chapter</option>
             <option>Heading</option>
+            <option>Section</option>
+            <option>Bold text</option>
+            <option>Italic text</option>
             <option>Table</option>
             <option>Page Header</option>
             <option>Page Footer</option>
             <option>Footnote</option>
           </select>
         </div>
+        <div class="fmt-row">
+          <button class="fmt-btn" title="Move Up (Alt+↑)" onclick="moveSelectedBlock(-1)">▲ Up</button>
+          <button class="fmt-btn" title="Move Down (Alt+↓)" onclick="moveSelectedBlock(1)">▼ Down</button>
+          <button class="fmt-btn" title="Bold block" onclick="toggleSelectedBoldItalic('Bold text')"><b>B</b></button>
+          <button class="fmt-btn" title="Italic block" onclick="toggleSelectedBoldItalic('Italic text')"><i>I</i></button>
+          <button class="fmt-btn" title="Split block at line breaks" onclick="splitSelectedBlockAtLines()">Split lines</button>
+        </div>
         <div style="display:flex;flex-direction:column;gap:6px;">
+          <button class="btn" id="btnSimilarHeading" style="display:none;justify-content:center;color:#1d4ed8;border-color:#93c5fd;" onclick="applySimilarHeadingKind()">All similar headings</button>
           <button class="btn" style="justify-content:center;" onclick="formatSelectedAsToc()">Format as TOC Table (မာတိကာဇယား)</button>
           <button class="btn" id="btnToggleExcl" style="justify-content:center;" onclick="toggleSelectedBlockExcluded()">Leave out of this page</button>
           <button class="btn btn-danger" style="justify-content:center;" onclick="removeBlockFromAllPages()">Remove from all pages</button>
@@ -373,6 +398,15 @@
       <div style="font-weight:600;font-size:13px;margin-bottom:6px;">Worker 2 (Optional — 2× Speed အတွက် ဒုတိယ Colab/Kaggle)</div>
       <input id="w2Url" type="text" placeholder="https://yyyy.trycloudflare.com (မထည့်လည်း ရပါသည်)" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;margin-bottom:6px;font-size:13px;box-sizing:border-box;">
       <input id="w2Key" type="text" placeholder="API Key 2 (Optional)" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;">
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:8px 12px;margin-bottom:10px;">
+      <span style="font-size:12.5px;font-weight:600;">OCR Speed — Pages read at once per worker:</span>
+      <select id="workerConcurrency" style="padding:5px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12.5px;">
+        <option value="1">1 (Default)</option>
+        <option value="2">2</option>
+        <option value="3">3</option>
+        <option value="4">4</option>
+      </select>
     </div>
     <div id="remoteTestResult" style="font-size:12.5px;margin-bottom:12px;min-height:18px;color:#334155;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
@@ -495,6 +529,8 @@ function showWorkspace(yes) {
   document.getElementById('progWrap').style.display = yes ? 'flex' : 'none';
   document.getElementById('btnPause').style.display = yes ? 'inline-flex' : 'none';
   document.getElementById('exportWrap').style.display = yes ? 'block' : 'none';
+  document.getElementById('btnUndo').style.display = yes ? 'inline-flex' : 'none';
+  document.getElementById('btnRedo').style.display = yes ? 'inline-flex' : 'none';
   if (!yes) {
     if (pollTimer) clearInterval(pollTimer);
     document.getElementById('hdrTitle').textContent = 'Surya Burmese OCR Studio';
@@ -570,9 +606,34 @@ function _pageBadgeAndSub(p) {
 function renderPageList() {
   if (!currentBook) return;
   const pages = currentBook.pages;
+  let contentsCnt = 0;
+  const headingEntries = [];
+  for (const p of pages) {
+    if (p.mode === 'skip') continue;
+    (p.blocks || []).forEach((b, bi) => {
+      if (!b.excluded && ['Chapter', 'Heading', 'Section'].includes(b.kind) && (b.text || '').trim()) {
+        contentsCnt++;
+        headingEntries.push({ page_num: p.page_num, block_idx: bi, kind: b.kind, text: b.text.trim() });
+      }
+    });
+  }
   document.getElementById('cntAll').textContent = pages.length;
+  const cEl = document.getElementById('cntContents');
+  if (cEl) cEl.textContent = contentsCnt;
   document.getElementById('cntCheck').textContent = pages.filter(p => p.needs_check || p.status === 'error').length;
   document.getElementById('cntEdited').textContent = pages.filter(p => p.edited).length;
+  if (pageFilter === 'contents') {
+    const el = document.getElementById('pageList');
+    const cKey = 'contents|' + headingEntries.map(h => h.page_num + ':' + h.block_idx + ':' + h.kind + ':' + h.text.slice(0,15)).join('|');
+    if (cKey !== _lastListKey) {
+      _lastListKey = cKey;
+      el.innerHTML = headingEntries.map(h => {
+        const cls = h.kind === 'Chapter' ? 'contents-h1' : (h.kind === 'Section' ? 'contents-h3' : 'contents-h2');
+        return `<div class="contents-item ${cls}" onclick="jumpToContentBlock(${h.page_num}, ${h.block_idx})"><span class="c-pg">p.${h.page_num}</span>${esc(h.text.slice(0, 55))}</div>`;
+      }).join('') || '<div style="padding:14px;color:var(--muted);font-size:12px;">No Chapter / Heading / Section blocks yet.</div>';
+    }
+    return;
+  }
 
   const filtered = pages.filter(p => {
     if (pageFilter === 'check') return p.needs_check || p.status === 'error';
@@ -745,13 +806,21 @@ function renderResult() {
     body.innerHTML = `<textarea class="raw-html" readonly>${esc(page.raw_html || '')}</textarea>`;
     return;
   }
+  const prevScroll = body.scrollTop;
   if (resultTab === 'edit') {
     body.innerHTML = (page.blocks || []).map((b, i) => `
       <div style="margin-bottom:10px;">
-        <div style="font-size:11px;color:var(--muted);margin-bottom:3px;">Block ${b.index} · ${b.kind}${b.excluded ? ' (left out)' : ''}</div>
-        <textarea class="edit-area" oninput="onBlockTextInput(${i}, this.value)" onblur="flushAutoSave()">${esc(b.text)}</textarea>
+        <div style="display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:3px;">
+          <span>Block ${b.index} · ${b.kind}${b.excluded ? ' (left out)' : ''}</span>
+          <span style="display:flex;gap:4px;">
+            <button type="button" class="fmt-btn" style="padding:1px 6px;font-size:11px;" onclick="wrapEditSelection(${i}, 'b')"><b>B</b></button>
+            <button type="button" class="fmt-btn" style="padding:1px 6px;font-size:11px;" onclick="wrapEditSelection(${i}, 'i')"><i>I</i></button>
+          </span>
+        </div>
+        <textarea id="editArea_${i}" class="edit-area" onkeydown="onEditAreaKeydown(event, ${i})" oninput="onBlockTextInput(${i}, this.value)" onblur="flushAutoSave()">${esc(b.text)}</textarea>
       </div>
     `).join('') || '<div style="color:var(--muted);">No text blocks yet.</div>';
+    body.scrollTop = prevScroll;
     return;
   }
   body.innerHTML = (page.blocks || []).map((b, i) => {
@@ -760,14 +829,22 @@ function renderResult() {
     if (b.excluded) cls.push('excluded');
     const hasTable = (b.html || '').toLowerCase().includes('<table');
     const alignStyle = b.align === 'center' ? 'text-align:center;' : '';
+    let extraStyle = alignStyle;
+    let extraCls = '';
+    if (b.kind === 'Chapter') { extraCls = 'res-heading'; extraStyle += 'font-size:16px;font-weight:700;'; }
+    else if (b.kind === 'Heading') { extraCls = 'res-heading'; extraStyle += 'font-size:14.5px;font-weight:700;'; }
+    else if (b.kind === 'Section') { extraCls = 'res-heading'; extraStyle += 'font-size:13.5px;font-weight:700;color:#334155;'; }
+    else if (b.kind === 'Bold text') { extraStyle += 'font-weight:700;'; }
+    else if (b.kind === 'Italic text') { extraStyle += 'font-style:italic;'; }
     const content = hasTable
       ? b.html
-      : `<div class="${b.kind === 'Heading' ? 'res-heading' : ''}" style="${alignStyle}">${esc(b.text).replace(/\n/g, '<br/>')}</div>`;
+      : `<div class="${extraCls}" style="${extraStyle}">${esc(b.text).replace(/\n/g, '<br/>')}</div>`;
     return `<div class="${cls.join(' ')}" onclick="selectBlock(${i})">
       <div class="res-num">${b.index}</div>
       <div class="res-content">${content}</div>
     </div>`;
   }).join('') || '<div style="color:var(--muted);">Waiting for OCR…</div>';
+  body.scrollTop = prevScroll;
 }
 
 function renderInspector() {
@@ -788,6 +865,17 @@ function renderInspector() {
     document.getElementById('blkPreview').textContent = blk.text || '(empty)';
     document.getElementById('blkKind').value = blk.kind;
     document.getElementById('btnToggleExcl').textContent = blk.excluded ? 'Put back on this page' : 'Leave out of this page';
+    const simBtn = document.getElementById('btnSimilarHeading');
+    if (simBtn) {
+      const sig = _headingSignature(blk.text);
+      const cnt = ['Chapter','Heading','Section','Bold text','Paragraph'].includes(blk.kind) ? _countSimilarHeadings(sig) : 0;
+      if (cnt > 1) {
+        simBtn.style.display = 'flex';
+        simBtn.innerHTML = `All ${cnt} like this → ${esc(blk.kind)}`;
+      } else {
+        simBtn.style.display = 'none';
+      }
+    }
   } else {
     blkBox.style.display = 'none';
   }
@@ -875,6 +963,7 @@ async function flushAutoSave() {
 async function updateSelectedBlockKind(kind) {
   const page = getPage();
   if (selectedBlockIdx === null) return;
+  pushUndoSnapshot();
   page.blocks[selectedBlockIdx].kind = kind;
   await saveBlocks();
 }
@@ -1097,10 +1186,14 @@ dz.ondrop = e => { e.preventDefault(); if (e.dataTransfer.files[0]) uploadFile(e
 // Keyboard shortcuts matching pdflah
 document.addEventListener('keydown', e => {
   if (!currentBook || ['TEXTAREA', 'INPUT', 'SELECT'].includes(document.activeElement.tagName)) return;
-  if (e.key === 'ArrowDown' && currentPageNum < currentBook.pages.length) { e.preventDefault(); selectPage(currentPageNum + 1); }
-  else if (e.key === 'ArrowUp' && currentPageNum > 1) { e.preventDefault(); selectPage(currentPageNum - 1); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redoAction() : undoAction(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redoAction(); }
+  else if (e.altKey && e.key === 'ArrowUp' && selectedBlockIdx !== null) { e.preventDefault(); moveSelectedBlock(-1); }
+  else if (e.altKey && e.key === 'ArrowDown' && selectedBlockIdx !== null) { e.preventDefault(); moveSelectedBlock(1); }
+  else if (e.key === 'ArrowDown' && !e.altKey && currentPageNum < currentBook.pages.length) { e.preventDefault(); selectPage(currentPageNum + 1); }
+  else if (e.key === 'ArrowUp' && !e.altKey && currentPageNum > 1) { e.preventDefault(); selectPage(currentPageNum - 1); }
   else if (e.key === 'Delete' && selectedBlockIdx !== null) { e.preventDefault(); toggleSelectedBlockExcluded(); }
-  else if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey) { e.preventDefault(); readPageAgain(); }
+  else if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey) { e.preventDefault(); readPageAgain(); }
 });
 document.getElementById('pdfScroll').addEventListener('wheel', e => {
   if (e.ctrlKey) { e.preventDefault(); stepZoom(e.deltaY < 0 ? 1 : -1); }
@@ -1109,6 +1202,180 @@ document.getElementById('pdfScroll').addEventListener('wheel', e => {
 checkHealth();
 setInterval(checkHealth, 5000);
 loadBooksList();
+
+// ===== v3 Features: Undo/Redo, Block Reorder, Split, B/I, Contents Sidebar =====
+let undoStack = [];
+let redoStack = [];
+let _editUndoArmed = false;
+
+function showToast(msg, ms = 2600) {
+  const el = document.getElementById('toastBar');
+  if (!el) return;
+  el.textContent = msg;
+  el.style.display = 'block';
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { el.style.display = 'none'; }, ms);
+}
+
+function pushUndoSnapshot() {
+  const page = getPage();
+  if (!page) return;
+  undoStack.push({
+    page_num: page.page_num,
+    selectedBlockIdx,
+    blocks: JSON.parse(JSON.stringify(page.blocks || []))
+  });
+  if (undoStack.length > 40) undoStack.shift();
+  redoStack = [];
+}
+
+async function undoAction() {
+  if (!undoStack.length || !currentBook) { showToast('Nothing to undo'); return; }
+  const snap = undoStack.pop();
+  const page = (currentBook.pages || []).find(p => p.page_num === snap.page_num);
+  if (!page) return;
+  redoStack.push({
+    page_num: page.page_num,
+    selectedBlockIdx,
+    blocks: JSON.parse(JSON.stringify(page.blocks || []))
+  });
+  page.blocks = snap.blocks;
+  currentPageNum = snap.page_num;
+  selectedBlockIdx = snap.selectedBlockIdx;
+  await saveBlocks();
+  showToast('Undone (Ctrl+Shift+Z to redo)');
+}
+
+async function redoAction() {
+  if (!redoStack.length || !currentBook) { showToast('Nothing to redo'); return; }
+  const snap = redoStack.pop();
+  const page = (currentBook.pages || []).find(p => p.page_num === snap.page_num);
+  if (!page) return;
+  undoStack.push({
+    page_num: page.page_num,
+    selectedBlockIdx,
+    blocks: JSON.parse(JSON.stringify(page.blocks || []))
+  });
+  page.blocks = snap.blocks;
+  currentPageNum = snap.page_num;
+  selectedBlockIdx = snap.selectedBlockIdx;
+  await saveBlocks();
+  showToast('Redone');
+}
+
+function _headingSignature(text) {
+  let t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!t) return '';
+  let sig = t.replace(/[0-9၀-၉]+/g, '#');
+  const m = sig.match(/^([^—\-:]{2,30}?#[^—\-:]{0,10})\s*[—\-:]/);
+  return m ? m[1].trim() : sig;
+}
+
+function _countSimilarHeadings(sig) {
+  if (!sig || !currentBook) return 0;
+  let n = 0;
+  for (const p of (currentBook.pages || [])) {
+    for (const b of (p.blocks || [])) {
+      if (!b.excluded && _headingSignature(b.text) === sig) n++;
+    }
+  }
+  return n;
+}
+
+async function moveSelectedBlock(delta) {
+  const page = getPage();
+  if (!page || selectedBlockIdx === null) return;
+  const target = selectedBlockIdx + delta;
+  if (target < 0 || target >= page.blocks.length) return;
+  pushUndoSnapshot();
+  const arr = page.blocks;
+  [arr[selectedBlockIdx], arr[target]] = [arr[target], arr[selectedBlockIdx]];
+  arr.forEach((b, idx) => { b.index = idx + 1; });
+  selectedBlockIdx = target;
+  await saveBlocks();
+}
+
+async function toggleSelectedBoldItalic(kindName) {
+  const page = getPage();
+  if (!page || selectedBlockIdx === null) return;
+  pushUndoSnapshot();
+  const blk = page.blocks[selectedBlockIdx];
+  blk.kind = (blk.kind === kindName) ? 'Paragraph' : kindName;
+  await saveBlocks();
+}
+
+async function splitSelectedBlockAtLines() {
+  const page = getPage();
+  if (!page || selectedBlockIdx === null) return;
+  const blk = page.blocks[selectedBlockIdx];
+  const lines = String(blk.text || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  if (lines.length < 2) { showToast('စာကြောင်း ၂ ကြောင်းနှင့်အထက် ရှိမှ ခွဲနိုင်ပါမည်'); return; }
+  pushUndoSnapshot();
+  const clones = lines.map((ln, idx) => ({
+    index: selectedBlockIdx + idx + 1,
+    kind: blk.kind || 'Paragraph',
+    align: blk.align || 'left',
+    bbox: blk.bbox ? [...blk.bbox] : [0, 0, 1000, 1000],
+    text: ln,
+    html: `<p>${esc(ln)}</p>`,
+    excluded: !!blk.excluded
+  }));
+  page.blocks.splice(selectedBlockIdx, 1, ...clones);
+  page.blocks.forEach((b, idx) => { b.index = idx + 1; });
+  await saveBlocks();
+  showToast(`Split into ${lines.length} blocks`);
+}
+
+function wrapEditSelection(i, tag) {
+  const ta = document.getElementById(`editArea_${i}`);
+  const page = getPage();
+  if (!ta || !page || !page.blocks[i]) return;
+  const s = ta.selectionStart, e = ta.selectionEnd;
+  if (s === e) return;
+  if (!_editUndoArmed) { pushUndoSnapshot(); _editUndoArmed = true; }
+  const val = ta.value;
+  const sel = val.slice(s, e);
+  const wrapped = `<${tag}>${sel}</${tag}>`;
+  const blk = page.blocks[i];
+  const newHtmlBase = (blk.html && !blk.html.toLowerCase().includes('<table')) ? blk.html : esc(val);
+  blk.html = newHtmlBase.replace(esc(sel), wrapped);
+  dirtyBlocks = true;
+  setSaveBadge('Saving…', true);
+  if (autoSaveTimer) clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(() => flushAutoSave(), 500);
+  showToast(tag === 'b' ? 'Bold applied to selection' : 'Italic applied to selection');
+}
+
+function onEditAreaKeydown(e, i) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+    e.preventDefault(); wrapEditSelection(i, 'b');
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
+    e.preventDefault(); wrapEditSelection(i, 'i');
+  }
+}
+
+async function applySimilarHeadingKind() {
+  const page = getPage();
+  if (!page || selectedBlockIdx === null || !currentBook) return;
+  const blk = page.blocks[selectedBlockIdx];
+  const sig = _headingSignature(blk.text);
+  if (!sig) return;
+  pushUndoSnapshot();
+  const res = await api(`/api/books/${currentBook.id}/apply-similar-heading`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ signature: sig, kind: blk.kind })
+  });
+  currentBook = await api(`/api/books/${currentBook.id}`);
+  renderAll();
+  showToast(`Updated ${res.updated || 0} similar headings to ${blk.kind}`);
+}
+
+function jumpToContentBlock(pnum, blockIdx) {
+  selectPage(pnum);
+  selectedBlockIdx = blockIdx;
+  renderAll();
+}
+
 </script>
 
 <script>
@@ -1123,6 +1390,7 @@ async function openModelsModal() {
     document.getElementById('w1Key').value = ws[0] ? ws[0].api_key : '';
     document.getElementById('w2Url').value = ws[1] ? ws[1].url : '';
     document.getElementById('w2Key').value = ws[1] ? ws[1].api_key : '';
+    const cEl = document.getElementById('workerConcurrency'); if (cEl) cEl.value = String(res.concurrency || 1);
   } catch (e) {}
 }
 function closeModelsModal() {
@@ -1162,7 +1430,7 @@ async function saveRemoteWorkers() {
   out.style.color = '#334155';
   out.textContent = 'Saving & verifying...';
   const r = await fetch('/api/remote/config', {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ workers: ws })
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ workers: ws, concurrency: Number((document.getElementById('workerConcurrency') || {}).value || 1) })
   }).then(x => x.json());
   const results = r.results || [];
   const okCnt = results.filter(x => x.ok).length;
@@ -1327,5 +1595,6 @@ async function applySelectedRunningHeads() {
 }
 </script>
 
+<div class="toast-bar" id="toastBar"></div>
 </body>
 </html>

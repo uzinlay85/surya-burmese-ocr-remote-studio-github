@@ -20,6 +20,8 @@ from .myanmar_tools import (
     detect_running_heads,
     is_page_number_block,
     normalize_myanmar_unicode,
+    get_book_contents,
+    heading_pattern_signature,
     scan_book_quality,
 )
 
@@ -53,6 +55,7 @@ class BookManager:
         self._books: Dict[str, dict] = {}
         self._paused: Dict[str, bool] = {}
         self._workers: Dict[str, List[threading.Thread]] = {}
+        self._concurrency: int = 1
         self._remote_workers: List[dict] = self._load_remote_config()
         self._load_existing()
 
@@ -60,6 +63,7 @@ class BookManager:
         if self.config_path.is_file():
             try:
                 cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
+                self._concurrency = max(1, min(4, int(cfg.get("concurrency") or 1)))
                 workers = cfg.get("workers") or []
                 return [w for w in workers if isinstance(w, dict) and w.get("url")]
             except Exception:
@@ -70,7 +74,11 @@ class BookManager:
         with self._lock:
             return copy.deepcopy(self._remote_workers)
 
-    def set_remote_workers(self, workers: List[dict]) -> List[dict]:
+    def get_concurrency(self) -> int:
+        with self._lock:
+            return self._concurrency
+
+    def set_remote_workers(self, workers: List[dict], concurrency: int | None = None) -> List[dict]:
         cleaned = []
         for w in workers:
             url = (w.get("url") or "").strip().rstrip("/")
@@ -79,8 +87,10 @@ class BookManager:
                 cleaned.append({"url": url, "api_key": key})
         with self._lock:
             self._remote_workers = cleaned
+            if concurrency is not None:
+                self._concurrency = max(1, min(4, int(concurrency)))
             self.config_path.write_text(
-                json.dumps({"workers": cleaned}, indent=2, ensure_ascii=False), encoding="utf-8"
+                json.dumps({"workers": cleaned, "concurrency": self._concurrency}, indent=2, ensure_ascii=False), encoding="utf-8"
             )
             return copy.deepcopy(self._remote_workers)
 
@@ -256,14 +266,16 @@ class BookManager:
                 self._workers[book_id] = alive
                 return
             threads = []
+            conc = max(1, min(4, self._concurrency))
             for idx, w in enumerate(workers):
-                t = threading.Thread(
-                    target=self._run_book_ocr,
-                    args=(book_id, w["url"], w.get("api_key", ""), idx),
-                    daemon=True,
-                )
-                t.start()
-                threads.append(t)
+                for c_idx in range(conc):
+                    t = threading.Thread(
+                        target=self._run_book_ocr,
+                        args=(book_id, w["url"], w.get("api_key", ""), idx * conc + c_idx),
+                        daemon=True,
+                    )
+                    t.start()
+                    threads.append(t)
             self._workers[book_id] = threads
 
     def pause_worker(self, book_id: str) -> None:
@@ -494,3 +506,29 @@ class BookManager:
                         excluded_blocks += 1
             self._save(book_id)
             return {"ok": True, "excluded_blocks": excluded_blocks, "book": self.get_book(book_id)}
+
+    def get_contents(self, book_id: str) -> Optional[List[dict]]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return None
+            return get_book_contents(book)
+
+    def apply_heading_kind_like_this(self, book_id: str, signature: str, new_kind: str) -> Optional[dict]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return None
+            updated = 0
+            sig = (signature or "").strip()
+            if sig:
+                for p in book.get("pages", []):
+                    for b in p.get("blocks") or []:
+                        if b.get("excluded"):
+                            continue
+                        if heading_pattern_signature(b.get("text") or "") == sig:
+                            b["kind"] = new_kind
+                            updated += 1
+                if updated:
+                    self._save(book_id)
+            return {"updated": updated, "contents": get_book_contents(book)}

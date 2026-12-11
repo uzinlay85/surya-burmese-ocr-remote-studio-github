@@ -5,22 +5,101 @@ from __future__ import annotations
 import html
 import io
 import re
-from .myanmar_tools import normalize_myanmar_unicode
-
-_XML_BAD_RE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
-
-def _xml_clean(s: str) -> str:
-    return normalize_myanmar_unicode(_XML_BAD_RE.sub('', s or ''))
 from pathlib import Path
 from typing import Dict, List
 import zipfile
 from bs4 import BeautifulSoup
+
+from .myanmar_tools import normalize_myanmar_unicode
+
+_XML_BAD_RE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
+_INLINE_FMT_RE = re.compile(r'(<b>.*?</b>|<i>.*?</i>)', re.DOTALL | re.IGNORECASE)
+
+
+def _xml_clean(s: str) -> str:
+    return normalize_myanmar_unicode(_XML_BAD_RE.sub('', s or ''))
 
 
 def _active_blocks(page: dict) -> List[dict]:
     if page.get("mode") == "skip":
         return []
     return [b for b in page.get("blocks", []) if not b.get("excluded")]
+
+
+def _render_inline_html(b: dict) -> str:
+    """Return safe HTML text preserving <b> and <i> inline tags when present in b['html']."""
+    raw_html = b.get("html") or ""
+    txt = b.get("text") or ""
+    if "<b>" in raw_html.lower() or "<i>" in raw_html.lower():
+        # Strip everything except <b>, </b>, <i>, </i>, <br>
+        soup = BeautifulSoup(raw_html, "html.parser")
+        parts: List[str] = []
+        for node in soup.descendants:
+            if isinstance(node, str):
+                parent_tags = [p.name.lower() for p in node.parents if p.name]
+                escaped = html.escape(normalize_myanmar_unicode(str(node)))
+                if "b" in parent_tags or "strong" in parent_tags:
+                    escaped = f"<b>{escaped}</b>"
+                if "i" in parent_tags or "em" in parent_tags:
+                    escaped = f"<i>{escaped}</i>"
+                parts.append(escaped)
+        joined = "".join(parts).strip()
+        if joined:
+            return joined.replace("\n", "<br/>")
+    return html.escape(_xml_clean(txt.strip())).replace("\n", "<br/>")
+
+
+def _add_formatted_docx_paragraph(doc, text: str, raw_html: str = "", force_bold: bool = False, force_italic: bool = False) -> None:
+    from docx.shared import Pt
+    para = doc.add_paragraph()
+    # Check if raw_html has inline <b> or <i>
+    source = ""
+    if ("<b>" in raw_html.lower() or "<i>" in raw_html.lower()) and "<table" not in raw_html.lower():
+        soup = BeautifulSoup(raw_html, "html.parser")
+        # Build tagged string with only <b>/<i>
+        buf: List[str] = []
+        for el in soup.descendants:
+            if isinstance(el, str):
+                tags = {p.name.lower() for p in el.parents if p.name}
+                s = _xml_clean(str(el))
+                if not s:
+                    continue
+                if "b" in tags or "strong" in tags:
+                    buf.append(f"<b>{s}</b>")
+                elif "i" in tags or "em" in tags:
+                    buf.append(f"<i>{s}</i>")
+                else:
+                    buf.append(s)
+        source = "".join(buf).strip()
+
+    if not source:
+        run = para.add_run(_xml_clean(text))
+        run.font.name = "Pyidaungsu"
+        run.font.size = Pt(12)
+        if force_bold:
+            run.bold = True
+        if force_italic:
+            run.italic = True
+        return
+
+    for token in _INLINE_FMT_RE.split(source):
+        if not token:
+            continue
+        low = token.lower()
+        if low.startswith("<b>") and low.endswith("</b>"):
+            r = para.add_run(token[3:-4])
+            r.bold = True
+        elif low.startswith("<i>") and low.endswith("</i>"):
+            r = para.add_run(token[3:-4])
+            r.italic = True
+        else:
+            r = para.add_run(token)
+        r.font.name = "Pyidaungsu"
+        r.font.size = Pt(12)
+        if force_bold:
+            r.bold = True
+        if force_italic:
+            r.italic = True
 
 
 def export_text(book: dict) -> str:
@@ -50,8 +129,17 @@ def export_markdown(book: dict) -> str:
             txt = b.get("text", "").strip()
             if not txt:
                 continue
-            if b.get("kind") == "Heading":
+            kind = b.get("kind", "Paragraph")
+            if kind == "Chapter":
+                page_lines.append(f"# {txt}")
+            elif kind == "Heading":
                 page_lines.append(f"## {txt}")
+            elif kind == "Section":
+                page_lines.append(f"### {txt}")
+            elif kind == "Bold text":
+                page_lines.append(f"**{txt}**")
+            elif kind == "Italic text":
+                page_lines.append(f"*{txt}*")
             else:
                 page_lines.append(txt)
         if page_lines:
@@ -61,17 +149,6 @@ def export_markdown(book: dict) -> str:
 
 def export_html(book: dict) -> str:
     title = html.escape(_xml_clean(book.get("title", "OCR Book")))
-    author_clean = _xml_clean(book.get("author", "")).strip()
-    author_xml = f"<dc:creator>{html.escape(author_clean)}</dc:creator>" if author_clean else ""
-    cover_bytes = None
-    cover_page = int(book.get("cover_page") or 0)
-    if pages_dir and cover_page > 0:
-        pl = book.get("pages") or []
-        if 1 <= cover_page <= len(pl):
-            cp = pages_dir / pl[cover_page - 1].get("image_file", "")
-            if cp.is_file():
-                cover_bytes = cp.read_bytes()
-    cover_manifest_xml = '<item id="cover-img" href="cover.png" media-type="image/png" properties="cover-image"/>' if cover_bytes else ""
     body_parts: List[str] = []
     for p in book.get("pages", []):
         if p.get("mode") == "skip":
@@ -83,13 +160,21 @@ def export_html(book: dict) -> str:
         for b in blocks:
             kind = b.get("kind", "Paragraph")
             raw_html = b.get("html", "")
-            txt = html.escape(b.get("text", "").strip())
+            txt = html.escape(_xml_clean(b.get("text", "").strip()))
             if "<table" in raw_html.lower():
                 sec.append(raw_html)
-            elif kind == "Heading":
+            elif kind == "Chapter" and txt:
+                sec.append(f"<h1>{txt}</h1>")
+            elif kind == "Heading" and txt:
                 sec.append(f"<h2>{txt}</h2>")
+            elif kind == "Section" and txt:
+                sec.append(f"<h3>{txt}</h3>")
+            elif kind == "Bold text" and txt:
+                sec.append(f"<p><b>{txt.replace(chr(10), '<br/>')}</b></p>")
+            elif kind == "Italic text" and txt:
+                sec.append(f"<p><i>{txt.replace(chr(10), '<br/>')}</i></p>")
             elif txt:
-                sec.append(f"<p>{txt.replace(chr(10), '<br/>')}</p>")
+                sec.append(f"<p>{_render_inline_html(b)}</p>")
         sec.append("</section>")
         body_parts.append("\n".join(sec))
 
@@ -100,7 +185,9 @@ def export_html(book: dict) -> str:
 <title>{title}</title>
 <style>
   body {{ font-family: "Pyidaungsu", "Noto Sans Myanmar", sans-serif; max-width: 780px; margin: 40px auto; line-height: 1.85; font-size: 16px; color: #1c1e21; padding: 0 20px; }}
+  h1 {{ margin-top: 2em; font-size: 1.5em; border-bottom: 1px solid #ddd; padding-bottom: 6px; }}
   h2 {{ margin-top: 1.6em; font-size: 1.25em; }}
+  h3 {{ margin-top: 1.2em; font-size: 1.08em; color: #333; }}
   table {{ border-collapse: collapse; width: 100%; margin: 1em 0; }}
   th, td {{ border: 1px solid #bbb; padding: 6px 10px; text-align: left; }}
   section.page {{ margin-bottom: 1.5em; }}
@@ -115,7 +202,7 @@ def export_html(book: dict) -> str:
 
 
 def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
-    """Export to Word (.docx) using Pyidaungsu font, native tables, and Picture-mode pages."""
+    """Export to Word (.docx) using Pyidaungsu font, heading hierarchy (h1/h2/h3), bold/italic, native tables, and Picture-mode pages."""
     from docx import Document
     from docx.oxml.ns import qn
     from docx.shared import Inches, Pt
@@ -151,6 +238,7 @@ def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
             run.font.size = Pt(13)
             run.italic = True
 
+    has_body_content = False
     for p in book.get("pages", []):
         mode = p.get("mode", "ocr")
         if mode == "skip":
@@ -159,6 +247,7 @@ def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
             img_path = pages_dir / p.get("image_file", "")
             if img_path.is_file():
                 doc.add_picture(str(img_path), width=Inches(6.0))
+                has_body_content = True
             continue
 
         for b in _active_blocks(p):
@@ -179,18 +268,31 @@ def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
                                 cells = r.find_all(["td", "th"])
                                 for ci, c in enumerate(cells[:cols]):
                                     wtbl.cell(ri, ci).text = _xml_clean(c.get_text(" ", strip=True))
+                            has_body_content = True
                             continue
             if not txt:
                 continue
-            if kind == "Heading":
+            if kind == "Chapter":
+                if has_body_content:
+                    doc.add_page_break()
+                h = doc.add_heading(_xml_clean(txt), level=1)
+                for run in h.runs:
+                    run.font.name = "Pyidaungsu"
+            elif kind == "Heading":
                 h = doc.add_heading(_xml_clean(txt), level=2)
                 for run in h.runs:
                     run.font.name = "Pyidaungsu"
-            else:
-                para = doc.add_paragraph(_xml_clean(txt))
-                for run in para.runs:
+            elif kind == "Section":
+                h = doc.add_heading(_xml_clean(txt), level=3)
+                for run in h.runs:
                     run.font.name = "Pyidaungsu"
-                    run.font.size = Pt(12)
+            elif kind == "Bold text":
+                _add_formatted_docx_paragraph(doc, txt, raw_html="", force_bold=True)
+            elif kind == "Italic text":
+                _add_formatted_docx_paragraph(doc, txt, raw_html="", force_italic=True)
+            else:
+                _add_formatted_docx_paragraph(doc, txt, raw_html=raw_html)
+            has_body_content = True
 
     buf = io.BytesIO()
     doc.save(buf)
@@ -198,7 +300,7 @@ def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
 
 
 def export_epub_bytes(book: dict, pages_dir: Path | None = None) -> bytes:
-    """Pure-Python EPUB 3 exporter with Burmese UTF-8 XHTML and TOC."""
+    """Pure-Python EPUB 3 exporter with Burmese UTF-8 XHTML, chapter hierarchy, and populated TOC."""
     title = html.escape(_xml_clean(book.get("title", "OCR Book")))
     author_clean = _xml_clean(book.get("author", "")).strip()
     author_xml = f"<dc:creator>{html.escape(author_clean)}</dc:creator>" if author_clean else ""
@@ -214,6 +316,9 @@ def export_epub_bytes(book: dict, pages_dir: Path | None = None) -> bytes:
     book_id = book.get("id", "surya-book")
 
     sections: List[str] = []
+    toc_items: List[str] = []
+    h_idx = 0
+
     for p in book.get("pages", []):
         if p.get("mode") == "skip":
             continue
@@ -222,16 +327,33 @@ def export_epub_bytes(book: dict, pages_dir: Path | None = None) -> bytes:
             continue
         items = []
         for b in blocks:
+            kind = b.get("kind", "Paragraph")
             raw_html = b.get("html", "")
-            txt = html.escape(b.get("text", "").strip())
+            txt = html.escape(_xml_clean(b.get("text", "").strip()))
             if "<table" in raw_html.lower():
                 items.append(raw_html)
-            elif b.get("kind") == "Heading" and txt:
-                items.append(f"<h2>{txt}</h2>")
+            elif kind == "Chapter" and txt:
+                h_idx += 1
+                hid = f"ch-{h_idx}"
+                items.append(f'<h1 id="{hid}" class="chapter-break">{txt}</h1>')
+                toc_items.append(f'<li><a href="content.xhtml#{hid}">{txt}</a></li>')
+            elif kind == "Heading" and txt:
+                h_idx += 1
+                hid = f"ch-{h_idx}"
+                items.append(f'<h2 id="{hid}">{txt}</h2>')
+                toc_items.append(f'<li><a href="content.xhtml#{hid}">{txt}</a></li>')
+            elif kind == "Section" and txt:
+                items.append(f"<h3>{txt}</h3>")
+            elif kind == "Bold text" and txt:
+                items.append(f"<p><b>{txt.replace(chr(10), '<br/>')}</b></p>")
+            elif kind == "Italic text" and txt:
+                items.append(f"<p><i>{txt.replace(chr(10), '<br/>')}</i></p>")
             elif txt:
-                items.append(f"<p>{txt.replace(chr(10), '<br/>')}</p>")
+                items.append(f"<p>{_render_inline_html(b)}</p>")
         if items:
             sections.append("\n".join(items))
+
+    toc_list_html = "\n".join(toc_items) if toc_items else f'<li><a href="content.xhtml">{title}</a></li>'
 
     chapter_xhtml = f"""<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
@@ -247,7 +369,7 @@ def export_epub_bytes(book: dict, pages_dir: Path | None = None) -> bytes:
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
 <head><title>Table of Contents</title></head>
-<body><nav epub:type="toc"><h1>Contents</h1><ol><li><a href="content.xhtml">{title}</a></li></ol></nav></body>
+<body><nav epub:type="toc"><h1>Contents</h1><ol>{toc_list_html}</ol></nav></body>
 </html>
 """
     content_opf = f"""<?xml version="1.0" encoding="utf-8"?>
@@ -272,7 +394,7 @@ def export_epub_bytes(book: dict, pages_dir: Path | None = None) -> bytes:
   <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
 </container>
 """
-    style_css = 'body { font-family: "Pyidaungsu", "Noto Sans Myanmar", serif; line-height: 1.8; }\nh1, h2 { font-weight: bold; }\n'
+    style_css = 'body { font-family: "Pyidaungsu", "Noto Sans Myanmar", serif; line-height: 1.8; }\nh1, h2, h3 { font-weight: bold; }\nh1.chapter-break { page-break-before: always; }\n'
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
@@ -283,5 +405,5 @@ def export_epub_bytes(book: dict, pages_dir: Path | None = None) -> bytes:
         zf.writestr("OEBPS/content.xhtml", chapter_xhtml, compress_type=zipfile.ZIP_DEFLATED)
         zf.writestr("OEBPS/style.css", style_css, compress_type=zipfile.ZIP_DEFLATED)
         if cover_bytes:
-            zf.writestr("OEBPS/cover.png", cover_bytes, compress_type=zipfile.ZIP_DEFLATED)
+            zf.writestr("OEBPS/cover.png", cover_bytes, compress_type=zipfile.ZIP_STORED)
     return buf.getvalue()

@@ -91,7 +91,7 @@ def make_handler(manager: BookManager):
                 return
 
             if path == "/api/remote/config":
-                self._send_json({"workers": manager.get_remote_workers()})
+                self._send_json({"workers": manager.get_remote_workers(), "concurrency": manager.get_concurrency()})
                 return
 
             if path == "/api/books":
@@ -165,6 +165,13 @@ def make_handler(manager: BookManager):
                     self._send_bytes(data, "text/plain; charset=utf-8", f"{stem}.txt")
                 return
 
+            if len(parts) == 4 and parts[0] == "api" and parts[1] == "books" and parts[3] == "contents":
+                res = manager.get_contents(parts[2])
+                if res is None:
+                    self._send_json({"error": "Not found"}, 404)
+                else:
+                    self._send_json({"contents": res})
+                return
             if len(parts) == 4 and parts[0] == "api" and parts[1] == "books" and parts[3] == "running-heads":
                 res = manager.get_running_heads(parts[2])
                 if res is None:
@@ -182,12 +189,12 @@ def make_handler(manager: BookManager):
 
             if path == "/api/remote/config":
                 body = self._read_json_body()
-                saved = manager.set_remote_workers(body.get("workers") or [])
+                saved = manager.set_remote_workers(body.get("workers") or [], concurrency=body.get("concurrency"))
                 results = []
                 for w in saved:
                     ok, msg = check_llama_server(w["url"], w.get("api_key", ""), timeout=5.0)
                     results.append({"url": w["url"], "ok": ok, "message": msg})
-                self._send_json({"workers": saved, "results": results})
+                self._send_json({"workers": saved, "concurrency": manager.get_concurrency(), "results": results})
                 return
 
             if path == "/api/remote/test":
@@ -259,6 +266,10 @@ def make_handler(manager: BookManager):
                 if action == "rescan-check":
                     res = manager.rescan_book_quality(book_id)
                     self._send_json(res or {"error": "Not found"}, status=200 if res else 404)
+                    return
+                if action == "apply-similar-heading":
+                    res = manager.apply_heading_kind_like_this(book_id, body.get("signature", ""), body.get("kind", "Heading"))
+                    self._send_json(res or {"error": "Not found"}, 200 if res else 404)
                     return
                 if action == "apply-running-heads":
                     body = self._read_json_body()
