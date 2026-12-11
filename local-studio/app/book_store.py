@@ -444,6 +444,9 @@ class BookManager:
         page_num_pos: Optional[str] = None,
         page_num_fmt: Optional[str] = None,
         skip_scanned_hf: Optional[bool] = None,
+        page_num_start_mode: Optional[str] = None,
+        page_num_start_page: Optional[int] = None,
+        page_num_start_num: Optional[int] = None,
     ) -> Optional[dict]:
         with self._lock:
             book = self._books.get(book_id)
@@ -467,6 +470,12 @@ class BookManager:
                 book["page_num_fmt"] = page_num_fmt
             if skip_scanned_hf is not None:
                 book["skip_scanned_hf"] = bool(skip_scanned_hf)
+            if page_num_start_mode is not None:
+                book["page_num_start_mode"] = page_num_start_mode
+            if page_num_start_page is not None:
+                book["page_num_start_page"] = max(1, int(page_num_start_page))
+            if page_num_start_num is not None:
+                book["page_num_start_num"] = max(1, int(page_num_start_num))
             self._save(book_id)
             return self.get_book(book_id)
 

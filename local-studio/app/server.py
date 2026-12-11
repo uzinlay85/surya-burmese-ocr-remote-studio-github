@@ -267,6 +267,9 @@ def make_handler(manager: BookManager):
                         page_num_pos=body.get("page_num_pos"),
                         page_num_fmt=body.get("page_num_fmt"),
                         skip_scanned_hf=body.get("skip_scanned_hf"),
+                        page_num_start_mode=body.get("page_num_start_mode"),
+                        page_num_start_page=body.get("page_num_start_page"),
+                        page_num_start_num=body.get("page_num_start_num"),
                     )
                     self._send_json(res or {"error": "Not found"}, status=200 if res else 404)
                     return

@@ -245,11 +245,44 @@ def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
             run.font.size = Pt(13)
             run.italic = True
 
+    h_mode = book.get("header_mode", "none")
+    h_text = _xml_clean(book.get("title", "") if h_mode == "title" else (book.get("header_text", "") if h_mode == "custom" else "")).strip()
+    f_text = _xml_clean(book.get("footer_text", "")).strip()
+    p_pos = book.get("page_num_pos", "none")
+    p_fmt = book.get("page_num_fmt", "myanmar")
+    start_mode = book.get("page_num_start_mode", "after_cover")
+    start_num = max(1, int(book.get("page_num_start_num") or 1))
+    has_hf = bool(h_text or f_text or (p_pos and p_pos != "none"))
+
+    # Determine which PDF page starts the numbered/headered Word section
+    start_pdf_page = 1
+    if start_mode == "first_chapter":
+        for pg in book.get("pages", []):
+            if pg.get("mode") != "skip" and any(not b.get("excluded") and b.get("kind") == "Chapter" for b in (pg.get("blocks") or [])):
+                start_pdf_page = pg.get("page_num", 1)
+                break
+    elif start_mode == "custom_page":
+        start_pdf_page = max(1, int(book.get("page_num_start_page") or 1))
+
+    use_split_section = has_hf and (start_mode in ("first_chapter", "custom_page")) and start_pdf_page > 1
+    target_section = doc.sections[0]
+    section_switched = False
     has_body_content = False
+
     for p in book.get("pages", []):
         mode = p.get("mode", "ocr")
         if mode == "skip":
             continue
+        pnum = p.get("page_num", 1)
+        just_switched_section = False
+        if use_split_section and not section_switched and pnum >= start_pdf_page:
+            from docx.enum.section import WD_SECTION
+            target_section = doc.add_section(WD_SECTION.NEW_PAGE)
+            target_section.header.is_linked_to_previous = False
+            target_section.footer.is_linked_to_previous = False
+            section_switched = True
+            just_switched_section = True
+
         if mode == "picture":
             img_path = pages_dir / p.get("image_file", "")
             if img_path.is_file():
@@ -276,11 +309,12 @@ def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
                                 for ci, c in enumerate(cells[:cols]):
                                     wtbl.cell(ri, ci).text = _xml_clean(c.get_text(" ", strip=True))
                             has_body_content = True
+                            just_switched_section = False
                             continue
             if not txt:
                 continue
             if kind == "Chapter":
-                if has_body_content:
+                if has_body_content and not just_switched_section:
                     doc.add_page_break()
                 h = doc.add_heading(_xml_clean(txt), level=1)
                 for run in h.runs:
@@ -300,23 +334,17 @@ def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
             else:
                 _add_formatted_docx_paragraph(doc, txt, raw_html=raw_html)
             has_body_content = True
+            just_switched_section = False
 
-    # Apply Word Running Header, Footer & Page Numbering
-    h_mode = book.get("header_mode", "none")
-    h_text = _xml_clean(book.get("title", "") if h_mode == "title" else (book.get("header_text", "") if h_mode == "custom" else "")).strip()
-    f_text = _xml_clean(book.get("footer_text", "")).strip()
-    p_pos = book.get("page_num_pos", "none")
-    p_fmt = book.get("page_num_fmt", "myanmar")
-
-    if h_text or f_text or (p_pos and p_pos != "none"):
+    if has_hf:
         from docx.enum.text import WD_ALIGN_PARAGRAPH
         from docx.oxml import OxmlElement
         from docx.shared import RGBColor
 
-        sec = doc.sections[0]
-        sec.different_first_page_header_footer = True
+        sec = target_section
+        if not use_split_section:
+            sec.different_first_page_header_footer = True
 
-        # Set page number format (myanmar or decimal) on sectPr
         if p_pos and p_pos != "none":
             sectPr = sec._sectPr
             pgNumType = sectPr.find(qn("w:pgNumType"))
@@ -324,6 +352,7 @@ def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
                 pgNumType = OxmlElement("w:pgNumType")
                 sectPr.append(pgNumType)
             pgNumType.set(qn("w:fmt"), "myanmar" if p_fmt == "myanmar" else "decimal")
+            pgNumType.set(qn("w:start"), str(start_num))
 
         def _append_page_field(paragraph):
             fld = OxmlElement("w:fldSimple")
@@ -339,7 +368,7 @@ def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
             rPr_f.append(sz)
             r.append(rPr_f)
             t = OxmlElement("w:t")
-            t.text = "1"
+            t.text = str(start_num)
             r.append(t)
             fld.append(r)
             paragraph._p.append(fld)
@@ -357,12 +386,7 @@ def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
 
         if f_text or p_pos in ("bottom_center", "bottom_right"):
             fp = sec.footer.paragraphs[0]
-            if p_pos == "bottom_right" and not f_text:
-                fp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-            elif p_pos == "bottom_center" or not f_text:
-                fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            else:
-                fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            fp.alignment = WD_ALIGN_PARAGRAPH.RIGHT if (p_pos == "bottom_right" and not f_text) else WD_ALIGN_PARAGRAPH.CENTER
             if f_text:
                 fr = fp.add_run(f_text + ("   |   " if p_pos in ("bottom_center", "bottom_right") else ""))
                 fr.font.name = "Pyidaungsu"

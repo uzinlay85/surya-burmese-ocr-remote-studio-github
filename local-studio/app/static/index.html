@@ -333,6 +333,7 @@
       <div style="display:flex;flex-direction:column;gap:6px;">
         <button class="btn" style="justify-content:center;" onclick="readPageAgain()">Read page again</button>
         <div style="font-size:11px;color:var(--muted);">Alternates image resolution if a page needs a cleaner retry.</div>
+        <button class="btn" style="justify-content:center;" onclick="togglePageAsChapter(currentPageNum)">Mark / Unmark Page as Chapter Start (အခန်းအစ)</button>
         <button class="btn" style="border:none;color:var(--accent);padding:4px 0;justify-content:flex-start;" onclick="undoPageEdits()">Undo my edits on this page</button>
       </div>
 
@@ -674,7 +675,7 @@ function renderPageList() {
         <div class="page-card ${active}" data-pnum="${p.page_num}" onclick="selectPage(${p.page_num})">
           <img class="thumb" src="/api/books/${currentBook.id}/thumb/${p.page_num}" loading="lazy"/>
           <div class="pinfo">
-            <div class="pinfo-top"><span class="pnum">Page ${p.page_num}</span><span class="badge ${bClass}">${bLabel}</span></div>
+            <div class="pinfo-top"><span class="pnum">Page ${p.page_num}</span><span style="display:flex;gap:4px;align-items:center;"><button type="button" class="c-act-btn ${(p.blocks||[]).some(b=>!b.excluded&&b.kind==='Chapter')?'ch-on':''}" title="Mark/Unmark Page as Chapter Start" onclick="event.stopPropagation();togglePageAsChapter(${p.page_num})">Ch</button><span class="badge ${bClass}">${bLabel}</span></span></div>
             <div class="pstats">${esc(sub)}</div>
           </div>
         </div>
@@ -1558,6 +1559,31 @@ async function runFindReplace(previewOnly) {
   }
 }
 
+
+async function togglePageAsChapter(pnum) {
+  if (!currentBook) return;
+  const page = (currentBook.pages || []).find(p => p.page_num === pnum);
+  if (!page || !(page.blocks || []).length) { showToast('No blocks on this page yet'); return; }
+  if (pnum === currentPageNum) pushUndoSnapshot();
+  const existingCh = page.blocks.find(b => !b.excluded && b.kind === 'Chapter');
+  if (existingCh) {
+    existingCh.kind = 'Heading';
+    showToast(`Page ${pnum}: Chapter Start ဖြုတ်ပြီး Heading ပြန်ထားပါပြီ`);
+  } else {
+    const target = page.blocks.find(b => !b.excluded && ['Heading', 'Section'].includes(b.kind))
+      || page.blocks.find(b => !b.excluded && (b.text || '').trim());
+    if (!target) { showToast('No active text block on this page'); return; }
+    target.kind = 'Chapter';
+    showToast(`Page ${pnum}: "${(target.text || '').trim().slice(0, 24)}" ကို Chapter Start သတ်မှတ်ပြီးပါပြီ`);
+  }
+  currentBook = await api(`/api/books/${currentBook.id}/pages/${pnum}/update`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ blocks: page.blocks })
+  });
+  _lastListKey = '';
+  renderAll();
+}
+
 </script>
 
 <script>
@@ -1686,6 +1712,24 @@ async function saveRemoteWorkers() {
             </select>
           </div>
         </div>
+        <div style="display:flex;gap:8px;align-items:flex-end;">
+          <div style="flex:1.5;">
+            <label style="font-weight:600;display:block;margin-bottom:4px;">Start Page Numbers From (စတင်တပ်မည့် စာရွက်)</label>
+            <select id="expStartMode" onchange="document.getElementById('expStartPageWrap').style.display=this.value==='custom_page'?'block':'none'" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+              <option value="after_cover">After Cover / Title (မျက်နှာဖုံးပြီးနောက်)</option>
+              <option value="first_chapter">First Chapter (ပထမဆုံး Chapter မှစ၍)</option>
+              <option value="custom_page">Specific PDF Page # (စာမျက်နှာရွေးမည်)…</option>
+            </select>
+          </div>
+          <div id="expStartPageWrap" style="display:none;flex:0.65;">
+            <label style="font-weight:600;display:block;margin-bottom:4px;">PDF Page</label>
+            <input id="expStartPage" type="number" min="1" value="1" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;box-sizing:border-box;">
+          </div>
+          <div style="flex:0.65;">
+            <label style="font-weight:600;display:block;margin-bottom:4px;">Start At #</label>
+            <input id="expStartNum" type="number" min="1" value="1" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;box-sizing:border-box;">
+          </div>
+        </div>
       </div>
     </div>
     <div id="expMetaStatus" style="font-size:12px;color:#15803d;margin:10px 0 6px;min-height:16px;"></div>
@@ -1726,6 +1770,11 @@ function openExportModal() {
   document.getElementById('expFooterText').value = currentBook.footer_text || '';
   document.getElementById('expPagePos').value = currentBook.page_num_pos || 'none';
   document.getElementById('expPageFmt').value = currentBook.page_num_fmt || 'myanmar';
+  const sm = currentBook.page_num_start_mode || 'after_cover';
+  document.getElementById('expStartMode').value = sm;
+  document.getElementById('expStartPage').value = String(currentBook.page_num_start_page || 1);
+  document.getElementById('expStartPageWrap').style.display = sm === 'custom_page' ? 'block' : 'none';
+  document.getElementById('expStartNum').value = String(currentBook.page_num_start_num || 1);
   document.getElementById('expMetaStatus').textContent = '';
   document.getElementById('exportModal').style.display = 'flex';
 }
@@ -1740,6 +1789,9 @@ async function saveExportMeta() {
     footer_text: document.getElementById('expFooterText').value.trim(),
     page_num_pos: document.getElementById('expPagePos').value,
     page_num_fmt: document.getElementById('expPageFmt').value,
+    page_num_start_mode: document.getElementById('expStartMode').value,
+    page_num_start_page: parseInt(document.getElementById('expStartPage').value || '1', 10),
+    page_num_start_num: parseInt(document.getElementById('expStartNum').value || '1', 10),
   };
   const res = await fetch(`/api/books/${currentBook.id}/metadata`, {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
