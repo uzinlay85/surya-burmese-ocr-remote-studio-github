@@ -172,13 +172,13 @@ def make_handler(manager: BookManager):
                 if not (0 <= idx < len(book["pages"])):
                     self.send_error(404)
                     return
-                fname = book["pages"][idx]["image_file"]
-                sub = "pages" if kind in ("image", "page-image") else "thumbs"
-                img_path = manager.book_dir(book_id) / sub / fname
-                if not img_path.is_file():
+                is_thumb = kind == "thumb"
+                img_path = manager.ensure_page_rendered(book_id, page_num, thumb=is_thumb)
+                if not img_path or not img_path.is_file():
                     self.send_error(404)
                     return
-                self._send_bytes(img_path.read_bytes(), "image/png")
+                ctype = "image/jpeg" if img_path.suffix.lower() in (".jpg", ".jpeg") else "image/png"
+                self._send_bytes(img_path.read_bytes(), ctype)
                 return
 
             if len(parts) == 5 and parts[0] == "api" and parts[1] == "books" and parts[3] == "export":

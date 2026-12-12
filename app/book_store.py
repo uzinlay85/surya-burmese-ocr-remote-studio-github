@@ -64,6 +64,7 @@ class BookManager:
         self.root_dir.mkdir(parents=True, exist_ok=True)
         self.config_path = get_app_data_dir() / "remote_config.json"
         self._lock = threading.RLock()
+        self._render_lock = threading.Lock()
         self._books: Dict[str, dict] = {}
         self._paused: Dict[str, bool] = {}
         self._workers: Dict[str, List[threading.Thread]] = {}
@@ -212,33 +213,36 @@ class BookManager:
         ext = Path(filename).suffix.lower()
         pages: List[dict] = []
 
+        need_bg_render = False
         if ext == ".pdf":
             pdf_path = bdir / "source.pdf"
             pdf_path.write_bytes(raw_bytes)
             import pypdfium2 as pdfium
-
             from concurrent.futures import ThreadPoolExecutor
 
             def _save_page_and_thumb(pil_im, p_out: Path, t_out: Path) -> None:
-                pil_im.save(p_out, format="PNG", compress_level=1)
-                th = pil_im.copy()
+                rgb = pil_im.convert("RGB")
+                rgb.save(p_out, format="JPEG", quality=92)
+                th = rgb.copy()
                 th.thumbnail((140, 200))
-                th.save(t_out, format="PNG", compress_level=1)
+                th.save(t_out, format="JPEG", quality=80)
 
             pdf = pdfium.PdfDocument(str(pdf_path))
-            save_futures = []
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                for i in range(len(pdf)):
-                    page = pdf[i]
-                    # Render at 2.0x (~144-200 DPI) for crisp Burmese OCR
-                    bitmap = page.render(scale=2.0)
-                    pil_img = bitmap.to_pil()
-                    img_name = f"page_{i + 1:04d}.png"
-                    save_futures.append(
-                        pool.submit(_save_page_and_thumb, pil_img, pages_dir / img_name, thumbs_dir / img_name)
-                    )
+            total_pages = len(pdf)
+            eager_count = min(total_pages, 8)
+            need_bg_render = total_pages > eager_count
 
-                    # Extract embedded PDF text layer if available
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                eager_futs = []
+                for i in range(total_pages):
+                    img_name = f"page_{i + 1:04d}.jpg"
+                    page = pdf[i]
+                    if i < eager_count:
+                        bitmap = page.render(scale=2.0)
+                        pil_img = bitmap.to_pil()
+                        eager_futs.append(
+                            pool.submit(_save_page_and_thumb, pil_img, pages_dir / img_name, thumbs_dir / img_name)
+                        )
                     try:
                         textpage = page.get_textpage()
                         pdf_text = textpage.get_text_range().strip()
@@ -261,7 +265,7 @@ class BookManager:
                             "error": "",
                         }
                     )
-                for fut in save_futures:
+                for fut in eager_futs:
                     fut.result()
             pdf.close()
         else:
@@ -300,8 +304,105 @@ class BookManager:
             self._books[book_id] = book
             self._paused[book_id] = False
             self._save(book_id)
+        if need_bg_render:
+            threading.Thread(
+                target=self._render_remaining_pdf_pages,
+                args=(book_id, 8),
+                daemon=True,
+            ).start()
         self.start_worker(book_id)
         return self.get_book(book_id)
+
+    def _render_remaining_pdf_pages(self, book_id: str, start_idx: int) -> None:
+        import pypdfium2 as pdfium
+        from concurrent.futures import ThreadPoolExecutor
+
+        bdir = self.book_dir(book_id)
+        pdf_path = bdir / "source.pdf"
+        if not pdf_path.is_file():
+            return
+        pages_dir = bdir / "pages"
+        thumbs_dir = bdir / "thumbs"
+
+        def _save_pt(pil_im, p_out: Path, t_out: Path) -> None:
+            rgb = pil_im.convert("RGB")
+            if not p_out.is_file():
+                rgb.save(p_out, format="JPEG", quality=92)
+            if not t_out.is_file():
+                th = rgb.copy()
+                th.thumbnail((140, 200))
+                th.save(t_out, format="JPEG", quality=80)
+
+        try:
+            pdf_doc = pdfium.PdfDocument(str(pdf_path))
+            try:
+                total = len(pdf_doc)
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    futs = []
+                    for i in range(start_idx, total):
+                        with self._lock:
+                            if book_id not in self._books:
+                                return
+                            fname = self._books[book_id]["pages"][i]["image_file"]
+                        p_out = pages_dir / fname
+                        t_out = thumbs_dir / fname
+                        if p_out.is_file() and t_out.is_file():
+                            continue
+                        with self._render_lock:
+                            if p_out.is_file() and t_out.is_file():
+                                continue
+                            pil_im = pdf_doc[i].render(scale=2.0).to_pil()
+                        futs.append(pool.submit(_save_pt, pil_im, p_out, t_out))
+                        if len(futs) >= 12:
+                            for f in futs:
+                                f.result()
+                            futs.clear()
+                    for f in futs:
+                        f.result()
+            finally:
+                pdf_doc.close()
+        except Exception:
+            pass
+
+    def ensure_page_rendered(self, book_id: str, page_num: int, thumb: bool = False) -> Optional[Path]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book or not (1 <= page_num <= len(book.get("pages", []))):
+                return None
+            fname = book["pages"][page_num - 1]["image_file"]
+        bdir = self.book_dir(book_id)
+        p_out = bdir / "pages" / fname
+        t_out = bdir / "thumbs" / fname
+        target = t_out if thumb else p_out
+        if target.is_file():
+            return target
+        pdf_path = bdir / "source.pdf"
+        if not pdf_path.is_file():
+            return None
+        import pypdfium2 as pdfium
+        with self._render_lock:
+            if target.is_file():
+                return target
+            pdf = pdfium.PdfDocument(str(pdf_path))
+            try:
+                pil_im = pdf[page_num - 1].render(scale=2.0).to_pil()
+            finally:
+                pdf.close()
+            rgb = pil_im.convert("RGB")
+            fmt = "PNG" if p_out.suffix.lower() == ".png" else "JPEG"
+            if not p_out.is_file():
+                if fmt == "PNG":
+                    rgb.save(p_out, format="PNG", compress_level=1)
+                else:
+                    rgb.save(p_out, format="JPEG", quality=92)
+            if not t_out.is_file():
+                th = rgb.copy()
+                th.thumbnail((140, 200))
+                if fmt == "PNG":
+                    th.save(t_out, format="PNG", compress_level=1)
+                else:
+                    th.save(t_out, format="JPEG", quality=80)
+        return target if target.is_file() else None
 
     def start_worker(self, book_id: str) -> None:
         with self._lock:
@@ -380,6 +481,7 @@ class BookManager:
                             if page.get("status") == "reading":
                                 page["status"] = "not_read"
                             return
+                self.ensure_page_rendered(book_id, page_num, thumb=False)
                 try:
                     ocr_result = ocr_image_via_llama(
                         img_path, base_url=worker_url, api_key=api_key, max_side=max_side

@@ -412,7 +412,14 @@ def export_epub_bytes(book: dict, pages_dir: Path | None = None) -> bytes:
         if 1 <= cover_page <= len(pl):
             cp = pages_dir / pl[cover_page - 1].get("image_file", "")
             if cp.is_file():
-                cover_bytes = cp.read_bytes()
+                if cp.suffix.lower() in (".jpg", ".jpeg"):
+                    import io as _io
+                    from PIL import Image as _Img
+                    _buf = _io.BytesIO()
+                    _Img.open(cp).convert("RGB").save(_buf, format="PNG")
+                    cover_bytes = _buf.getvalue()
+                else:
+                    cover_bytes = cp.read_bytes()
     cover_manifest_xml = '<item id="cover-img" href="cover.png" media-type="image/png" properties="cover-image"/>' if cover_bytes else ""
     book_id = book.get("id", "surya-book")
 
