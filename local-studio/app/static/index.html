@@ -93,17 +93,25 @@
   .pane-title { font-weight: 700; font-size: 13px; }
 
   /* Col 1: Page rail */
-  .filter-pills { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; padding: 8px; border-bottom: 1px solid var(--border); background: #f8fafc; }
+  .sidebar-tabs { display: flex; gap: 4px; padding: 8px 8px 0; border-bottom: 1px solid var(--border); background: #f8fafc; }
+  .sidebar-tab {
+    flex: 1; border: 1px solid transparent; border-bottom: none; background: transparent;
+    border-radius: 8px 8px 0 0; padding: 6px 8px; font-size: 12px; font-weight: 600;
+    color: var(--muted); cursor: pointer; text-align: center; white-space: nowrap;
+  }
+  .sidebar-tab:hover { color: var(--fg); background: rgba(0,0,0,.03); }
+  .sidebar-tab.active {
+    background: var(--surface); color: var(--fg); border-color: var(--border);
+    margin-bottom: -1px; padding-bottom: 7px;
+  }
+  .filter-pills { display: flex; gap: 4px; padding: 7px 8px; border-bottom: 1px solid var(--border); background: var(--surface); }
   .pill {
-    display: flex; align-items: center; justify-content: space-between; gap: 4px;
-    border: 1px solid var(--border); background: var(--surface); border-radius: 8px;
-    padding: 5px 9px; font-size: 11.5px; cursor: pointer; font-weight: 600; color: var(--muted);
-    white-space: nowrap; transition: background .12s, border-color .12s;
+    flex: 1; border: 1px solid var(--border); background: var(--surface); border-radius: 99px;
+    padding: 3px 6px; font-size: 11px; cursor: pointer; font-weight: 600; color: var(--muted);
+    white-space: nowrap; text-align: center;
   }
   .pill:hover { background: #f1f5f9; }
-  .pill span { font-size: 10.5px; opacity: .85; font-weight: 700; }
   .pill.active { background: var(--accent); color: #fff; border-color: var(--accent); }
-  .pill.active span { opacity: 1; }
   .page-list { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
   .page-card {
     display: flex; gap: 9px; padding: 7px; border-radius: 9px; cursor: pointer;
@@ -296,9 +304,12 @@
 <div class="workspace" id="workspaceView" style="display:none;">
   <!-- Column 1: Pages -->
   <div class="pane">
-    <div class="filter-pills">
+    <div class="sidebar-tabs">
+      <button class="sidebar-tab active" id="tabSidebarPages" onclick="setSidebarMode('pages')">Pages</button>
+      <button class="sidebar-tab" id="tabSidebarContents" onclick="setSidebarMode('contents')">Contents <span id="cntContents" style="font-size:10.5px;opacity:.75;">0</span></button>
+    </div>
+    <div class="filter-pills" id="pageFilterPills">
       <button class="pill active" data-filter="all" onclick="setFilter('all')">All <span id="cntAll">0</span></button>
-      <button class="pill" data-filter="contents" onclick="setFilter('contents')">Contents <span id="cntContents">0</span></button>
       <button class="pill" data-filter="check" onclick="setFilter('check')">Check <span id="cntCheck">0</span></button>
       <button class="pill" data-filter="edited" onclick="setFilter('edited')">Edited <span id="cntEdited">0</span></button>
     </div>
@@ -1328,8 +1339,34 @@ async function undoPageEdits() {
   renderAll();
 }
 
+let _lastPageSubFilter = 'all';
+function setSidebarMode(mode) {
+  const isContents = mode === 'contents';
+  const tPages = document.getElementById('tabSidebarPages');
+  const tCont = document.getElementById('tabSidebarContents');
+  const pills = document.getElementById('pageFilterPills');
+  if (tPages) tPages.classList.toggle('active', !isContents);
+  if (tCont) tCont.classList.toggle('active', isContents);
+  if (pills) pills.style.display = isContents ? 'none' : 'flex';
+  if (isContents) {
+    if (pageFilter !== 'contents') _lastPageSubFilter = pageFilter;
+    pageFilter = 'contents';
+  } else {
+    pageFilter = _lastPageSubFilter || 'all';
+    document.querySelectorAll('.pill').forEach(p => p.classList.toggle('active', p.dataset.filter === pageFilter));
+  }
+  renderPageList();
+}
 function setFilter(f) {
   pageFilter = f;
+  if (f !== 'contents') _lastPageSubFilter = f;
+  const isContents = f === 'contents';
+  const tPages = document.getElementById('tabSidebarPages');
+  const tCont = document.getElementById('tabSidebarContents');
+  const pills = document.getElementById('pageFilterPills');
+  if (tPages) tPages.classList.toggle('active', !isContents);
+  if (tCont) tCont.classList.toggle('active', isContents);
+  if (pills) pills.style.display = isContents ? 'none' : 'flex';
   document.querySelectorAll('.pill').forEach(p => p.classList.toggle('active', p.dataset.filter === f));
   renderPageList();
 }
@@ -2146,6 +2183,14 @@ document.addEventListener('keydown', (e) => {
       e.preventDefault();
       toggleFocusMode();
     }
+  }
+  if (e.key === 'p' || e.key === 'P') {
+    const ws = document.getElementById('workspaceView');
+    if (ws && ws.style.display !== 'none') { e.preventDefault(); togglePane('left'); }
+  }
+  if (e.key === 'i' || e.key === 'I') {
+    const ws = document.getElementById('workspaceView');
+    if (ws && ws.style.display !== 'none') { e.preventDefault(); togglePane('right'); }
   }
 });
 
