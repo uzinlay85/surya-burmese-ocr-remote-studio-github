@@ -241,10 +241,20 @@
 .sc-mark:hover { background: #fecaca; }
 .sc-mark.sc-pali { background: #fef3c7; color: #92400e; border-bottom-color: #d97706; box-shadow: 0 0 0 1px #fcd34d; }
 .sc-mark.sc-pali:hover { background: #fde68a; }
-.sc-chip { display:inline-flex; align-items:center; gap:4px; background:#fff; border:1px solid #fca5a5; color:#991b1b; border-radius:999px; padding:2px 8px; font-size:11.5px; cursor:pointer; }
-.sc-chip:hover { background:#fef2f2; }
+.sc-chip { display:inline-flex; align-items:center; gap:4px; background:#fff; border:1px solid #fca5a5; color:#991b1b; border-radius:999px; padding:2px 8px; font-size:11.5px; cursor:pointer; transition:background .12s, border-color .12s; }
+.sc-chip:hover { background:#fef2f2; border-color:#ef4444; }
+.sc-chip.active { background:#fee2e2; border-color:#dc2626; box-shadow:0 0 0 2px rgba(220,38,38,.15); }
 .res-block.has-sc { border-left: 3px solid #ef4444; background: #fffafa; }
-.sc-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:7px 10px; margin-bottom:10px; font-size:12px; }
+.sc-bar { display:flex; flex-direction:column; gap:7px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:8px 10px; margin-bottom:10px; font-size:12px; }
+.sc-row-top { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.sc-row-acts { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.sc-grp { display:inline-flex; align-items:center; gap:4px; padding-right:6px; border-right:1px solid #e2e8f0; }
+.sc-grp:last-child { border-right:none; padding-right:0; }
+.sc-mode-tabs { display:inline-flex; background:#e2e8f0; border-radius:7px; padding:2px; gap:2px; }
+.sc-mode-tab { border:none; background:transparent; color:#475569; font-size:11px; font-weight:600; padding:3px 9px; border-radius:5px; cursor:pointer; }
+.sc-mode-tab:hover { color:#0f172a; }
+.sc-mode-tab.active { background:#fff; color:#1d4ed8; box-shadow:0 1px 2px rgba(0,0,0,.1); }
+.sc-mode-tab.active.ai-on { color:#6d28d9; }
 .sc-popover { position:fixed; z-index:80; background:#fff; border:1px solid #cbd5e1; border-radius:10px; box-shadow:0 10px 28px rgba(0,0,0,.18); padding:10px 12px; width:320px; font-size:12.5px; }
 
 </style>
@@ -1027,7 +1037,7 @@ function selectBlock(idx) {
 async function setResultTab(tab) {
   if (dirtyBlocks) await flushAutoSave();
   resultTab = tab;
-  document.querySelectorAll('.seg-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  document.querySelectorAll('.seg-tab[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   renderResult();
 }
 
@@ -1069,29 +1079,35 @@ function renderResult() {
       const totalBookP = (currentBook && currentBook.pages) ? currentBook.pages.length : 0;
       const checkedTxt = totalBookP ? ` · စစ်ပြီး <b>${_bookSpellCheckedPages}/${totalBookP}</b>` : '';
       wholeInfo = issuePages.length
-        ? `<span style="color:#475569;">(စာမျက်နှာ <b>${issuePages.length}</b> ခု · <b>${totalIssues}</b> ခု ကျန်${checkedTxt}${fixedTxt})</span>`
-        : `<span style="color:#15803d;font-weight:600;">(စစ်ပြီး ${_bookSpellCheckedPages}/${totalBookP} ✓${fixedTxt})</span>`;
-      navBtns = `<button class="btn" style="padding:3px 7px;font-size:11px;" onclick="jumpIssuePage(-1)" title="အမှားရှိသော ရှေ့စာမျက်နှာ">◀ Prev Issue</button><button class="btn btn-primary" style="padding:3px 7px;font-size:11px;" onclick="jumpIssuePage(1)" title="အမှားရှိသော နောက်စာမျက်နှာ">Next Issue ▶</button>`;
+        ? `<span style="color:#475569;font-size:11.5px;">(${issuePages.length} မျက်နှာ · ${totalIssues} ခု ကျန်${checkedTxt}${fixedTxt})</span>`
+        : `<span style="color:#15803d;font-weight:600;font-size:11.5px;">(စစ်ပြီး ${_bookSpellCheckedPages}/${totalBookP} ✓${fixedTxt})</span>`;
+      navBtns = `<span class="sc-grp"><button class="btn" style="padding:3px 7px;font-size:11px;" onclick="jumpIssuePage(-1)" title="အမှားရှိသော ရှေ့စာမျက်နှာ">◀ Prev</button><button class="btn btn-primary" style="padding:3px 7px;font-size:11px;" onclick="jumpIssuePage(1)" title="အမှားရှိသော နောက်စာမျက်နှာ (Shortcut: N)">Next ▶</button></span>`;
     }
     const msg = _spellLoading
       ? 'စာလုံးပေါင်း စစ်ဆေးနေပါသည်…'
-      : (cnt ? `ဤစာမျက်နှာ: <b>${cnt}</b> ခု — မျဉ်းတားထားသော စာလုံးကို နှိပ်ပါ` : '<span style="color:#15803d;font-weight:600;">✓ ဤစာမျက်နှာ ရှင်းလင်းသည်</span>');
+      : (cnt ? `ဤစာမျက်နှာ: <b>${cnt}</b> ခု` : '<span style="color:#15803d;font-weight:600;">✓ ဤစာမျက်နှာ ရှင်းလင်းသည်</span>');
     scBarHtml = `<div class="sc-bar">
-      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${engBadge}<span>${msg}</span>${wholeInfo}</div>
-      <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
-        <div class="seg-tabs" style="padding:1px;border-radius:7px;">
-          <button type="button" class="seg-tab ${_spellMode === 'local' ? 'active' : ''}" style="padding:2px 8px;font-size:11px;" onclick="setSpellMode('local')">Local</button>
-          <button type="button" class="seg-tab ${_spellMode === 'saturngod' ? 'active' : ''}" style="padding:2px 8px;font-size:11px;" onclick="setSpellMode('saturngod')" title="saturngod/myanmar_spelling_checker သက်သက်ဖြင့် စစ်ဆေးရန်">saturngod</button>
-          <button type="button" class="seg-tab ${_spellMode === 'ai' ? 'active' : ''}" style="padding:2px 8px;font-size:11px;" onclick="setSpellMode('ai')">✨ AI</button>
-        </div>
-        ${_spellMode === 'local' ? `<button type="button" class="btn" style="padding:3px 7px;font-size:11px;" onclick="openLocalSpellModal()" title="Local Spell Check စနစ်များ ရွေးချယ်ရန်">⚙ Local Rules</button>` : ''}
-        ${navBtns}
-        <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="runActiveSpellCheck(false, false)">Check Page</button>
-        <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="runActiveSpellCheck(true, false)">Check Book</button>
-        <button class="btn" style="padding:3px 8px;font-size:11px;border-color:#0f766e;color:#0f766e;font-weight:600;" onclick="runActiveSpellCheck(true, true)" title="ပြင်ပြီး/စစ်ပြီးသား စာမျက်နှာများကို ချန်လှပ်ပြီး ကျန်စာမျက်နှာများကို ပြန်စစ်ရန်">Recheck (Skip Fixed)</button>
-        <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="stopInlineSpellCheck()">Exit</button>
+      <div class="sc-row-top">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${engBadge}<span>${msg}</span>${wholeInfo}</div>
+        <button class="btn" style="padding:2px 8px;font-size:11px;color:#64748b;" onclick="stopInlineSpellCheck()" title="Spell Check ပိတ်ရန်">✕ Exit</button>
       </div>
-      ${cnt ? `<div style="width:100%;display:flex;flex-wrap:wrap;gap:5px;padding-top:4px;border-top:1px dashed #cbd5e1;">` + _spellSuggestions.map((s, idx) => `<button type="button" class="sc-chip" onclick="focusSpellMark(${idx})"><b>B${(s.block_idx||0)+1}:</b> <span style="text-decoration:line-through;">${esc(s.original)}</span> → <span style="color:#15803d;font-weight:700;">${esc(s.suggested)}</span></button>`).join('') + `</div>` : ''}
+      <div class="sc-row-acts">
+        <span class="sc-grp">
+          <div class="sc-mode-tabs">
+            <button type="button" class="sc-mode-tab ${_spellMode === 'local' ? 'active' : ''}" onclick="setSpellMode('local')" title="OCR Rules + WordDict + SymSpell">Local</button>
+            <button type="button" class="sc-mode-tab ${_spellMode === 'saturngod' ? 'active' : ''}" onclick="setSpellMode('saturngod')" title="saturngod/myanmar_spelling_checker သက်သက်">saturngod</button>
+            <button type="button" class="sc-mode-tab ai-on ${_spellMode === 'ai' ? 'active' : ''}" onclick="setSpellMode('ai')" title="Gemini AI Context Check">✨ AI</button>
+          </div>
+          ${_spellMode === 'local' ? `<button type="button" class="btn" style="padding:3px 6px;font-size:11px;" onclick="openLocalSpellModal()" title="Local Spell Check စနစ်များ ရွေးချယ်ရန်">⚙</button>` : ''}
+        </span>
+        <span class="sc-grp">
+          <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="runActiveSpellCheck(false, false)" title="လက်ရှိစာမျက်နှာ ၁ ခုတည်း စစ်ရန်">Check Page</button>
+          <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="runActiveSpellCheck(true, false)" title="စာအုပ်တစ်အုပ်လုံး စစ်ရန်">Check Book</button>
+          <button class="btn" style="padding:3px 8px;font-size:11px;border-color:#0f766e;color:#0f766e;font-weight:600;" onclick="runActiveSpellCheck(true, true)" title="ပြင်ပြီး/စစ်ပြီးသား စာမျက်နှာများကို ချန်လှပ်ပြီး ကျန်စာမျက်နှာများကို ပြန်စစ်ရန်">Recheck</button>
+        </span>
+        ${navBtns}
+      </div>
+      ${cnt ? `<div style="width:100%;display:flex;flex-wrap:wrap;gap:5px;padding-top:5px;border-top:1px dashed #cbd5e1;">` + _spellSuggestions.map((s, idx) => `<button type="button" class="sc-chip ${_activePopoverIdx === idx ? 'active' : ''}" onclick="focusSpellMark(${idx})" title="နှိပ်ပြီး ပြင်ဆင်/Ignore လုပ်ရန်"><b>B${(s.block_idx||0)+1}:</b> <span style="text-decoration:line-through;">${esc(s.original)}</span> → <span style="color:#15803d;font-weight:700;">${esc(s.suggested)}</span></button>`).join('') + `</div>` : ''}
     </div>`;
   }
   if (resultTab === 'edit') {
@@ -2102,6 +2118,9 @@ function syncSpellSessionFromBook() {
   if (sess && sess.scanned) {
     _bookSpellScanned = true;
     _spellEngine = sess.engine || 'symspell_only';
+    if (_spellEngine === 'saturngod/myanmar_spelling_checker') _spellMode = 'saturngod';
+    else if (String(_spellEngine).startsWith('gemini')) _spellMode = 'ai';
+    else _spellMode = 'local';
     _spellFixedCount = sess.fixed_count || 0;
     _spellLastPage = sess.last_page || 1;
     _bookSpellCheckedPages = (sess.checked_pages || []).length;
