@@ -736,8 +736,8 @@ class BookManager:
         masked = (key[:6] + "..." + key[-4:]) if len(key) > 12 else ("***" if key else "")
         return {"has_key": bool(key), "masked_key": masked, "model": cfg.get("model", "gemini-2.5-flash")}
 
-    def set_gemini_config(self, api_key: str, model: str) -> dict:
-        save_gemini_config(self.root_dir, api_key, model)
+    def set_gemini_config(self, api_key: str, model: str, clear: bool = False) -> dict:
+        save_gemini_config(self.root_dir, api_key, model, clear=clear)
         return self.get_gemini_config_public()
 
     def ai_spellcheck_book(self, book_id: str, page_num: Optional[int] = None) -> Optional[dict]:

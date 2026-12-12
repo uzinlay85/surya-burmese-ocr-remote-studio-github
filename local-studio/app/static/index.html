@@ -2309,9 +2309,12 @@ async function refreshGeminiStatus() {
       btn.style.color = cfg.has_key ? '#15803d' : '';
     }
     const status = document.getElementById('geminiKeyStatus');
+    const delBtn = document.getElementById('btnDeleteGeminiKey');
     if (status) {
       status.textContent = cfg.has_key ? `Saved Key: ${cfg.masked_key}` : 'No API Key saved yet.';
+      status.style.color = cfg.has_key ? '#0f766e' : '#64748b';
     }
+    if (delBtn) delBtn.style.display = cfg.has_key ? 'inline-flex' : 'none';
     const sel = document.getElementById('geminiModelSelect');
     if (sel && cfg.model) sel.value = cfg.model;
   } catch (e) {}
@@ -2338,11 +2341,12 @@ async function loadLiveGeminiModels(autoPickBest) {
       sel.innerHTML = list.map(m =>
         `<option value="${esc(m.id)}">${esc(m.id)} — ${esc(m.note)}</option>`
       ).join('');
-      if (autoPickBest || !list.some(m => m.id === prevVal)) {
+      if (autoPickBest || !prevVal || !list.some(m => m.id === prevVal)) {
         sel.value = res.best_model || list[0].id;
       } else {
         sel.value = prevVal;
       }
+      if (!sel.value && list.length) sel.value = list[0].id;
     }
     if (info) {
       info.innerHTML = `<span style="color:#15803d;font-weight:600;">✓ ${list.length} models · Best: ${esc(res.best_model)}</span>`;
@@ -2350,6 +2354,26 @@ async function loadLiveGeminiModels(autoPickBest) {
   } catch (e) {
     if (info) info.textContent = '';
   }
+}
+
+function toggleGeminiKeyVisibility() {
+  const inp = document.getElementById('geminiApiKeyInput');
+  if (inp) inp.type = inp.type === 'password' ? 'text' : 'password';
+}
+async function deleteGeminiKey() {
+  await api('/api/gemini/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ clear: true }),
+  });
+  const inp = document.getElementById('geminiApiKeyInput');
+  if (inp) inp.value = '';
+  const info = document.getElementById('geminiModelInfo');
+  if (info) info.textContent = '';
+  const sel = document.getElementById('geminiModelSelect');
+  if (sel) sel.innerHTML = '<option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Default)</option>';
+  await refreshGeminiStatus();
+  showToast('Gemini API Key ကို ဖျက်လိုက်ပါပြီ');
 }
 
 async function openGeminiModal() {
@@ -2798,9 +2822,13 @@ async function applySelectedRunningHeads() {
       Google AI Studio (<b>aistudio.google.com</b>) မှ Gemini API Key ကို ထည့်ထားပါက မြန်မာ + ပါဠိ + နိဿယ ဝါကျအဆက်အစပ်အတိုင်း တိကျစွာ စစ်ဆေးပေးပါမည်။ (Key ကို သင့်စက်ထဲတွင်သာ သိမ်းဆည်းပါမည်။)
     </p>
     <div style="margin-bottom:10px;">
-      <div id="geminiKeyStatus" style="font-size:11.5px;color:#0f766e;font-weight:600;margin-bottom:5px;"></div>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;gap:6px;">
+        <div id="geminiKeyStatus" style="font-size:11.5px;color:#0f766e;font-weight:600;"></div>
+        <button type="button" id="btnDeleteGeminiKey" class="btn btn-danger" style="display:none;padding:2px 8px;font-size:11px;" onclick="deleteGeminiKey()">Delete Key</button>
+      </div>
       <div style="display:flex;gap:6px;">
-        <input id="geminiApiKeyInput" type="password" placeholder="AIzaSy... (API Key ထည့်ပါ)" style="flex:1;padding:8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;" onchange="loadLiveGeminiModels(true)">
+        <input id="geminiApiKeyInput" type="password" placeholder="AIzaSy... / AQ... (အသစ်ထည့်ရန် သို့မဟုတ် ပြောင်းရန်)" style="flex:1;padding:8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;" onchange="loadLiveGeminiModels(true)">
+        <button type="button" class="btn" style="padding:4px 8px;font-size:12px;" onclick="toggleGeminiKeyVisibility()" title="Key ပြ/ဖျောက်">👁</button>
         <button type="button" class="btn" onclick="loadLiveGeminiModels(true)" title="API Key ဖြင့် ရနိုင်သည့် Model များ စစ်ဆေးရန်">Load Models</button>
       </div>
     </div>

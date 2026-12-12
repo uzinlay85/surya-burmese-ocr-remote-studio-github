@@ -223,7 +223,7 @@ def make_handler(manager: BookManager):
 
             if path == "/api/gemini/config":
                 body = self._read_json_body()
-                res = manager.set_gemini_config(body.get("api_key", ""), body.get("model", "gemini-2.5-flash"))
+                res = manager.set_gemini_config(body.get("api_key", ""), body.get("model", "gemini-3.5-flash-lite"), clear=bool(body.get("clear")))
                 self._send_json(res)
                 return
 

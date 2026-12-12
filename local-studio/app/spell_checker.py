@@ -379,11 +379,15 @@ def load_gemini_config(cache_root: Path) -> dict:
     return {"api_key": "", "model": _DEFAULT_GEMINI_MODEL}
 
 
-def save_gemini_config(cache_root: Path, api_key: str, model: str = _DEFAULT_GEMINI_MODEL) -> dict:
+def save_gemini_config(cache_root: Path, api_key: str, model: str = _DEFAULT_GEMINI_MODEL, clear: bool = False) -> dict:
     cfg_path = cache_root / "gemini_config.json"
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
-    clean_key = (api_key or "").strip()
     clean_model = (model or _DEFAULT_GEMINI_MODEL).strip() or _DEFAULT_GEMINI_MODEL
+    if clear:
+        data = {"api_key": "", "model": _DEFAULT_GEMINI_MODEL}
+        cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        return data
+    clean_key = (api_key or "").strip()
     # Preserve existing key if user left api_key blank while changing model
     if not clean_key and cfg_path.is_file():
         prev = load_gemini_config(cache_root)
