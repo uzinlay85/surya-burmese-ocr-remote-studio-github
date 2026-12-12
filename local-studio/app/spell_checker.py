@@ -107,7 +107,7 @@ def init_spell_checker(cache_root: Path) -> str:
         return _ENGINE_MODE
 
 
-def _check_text_symspell_only(text: str) -> List[Tuple[str, str]]:
+def _check_text_symspell_only(text: str, token_cache: Optional[Dict[str, Optional[str]]] = None) -> List[Tuple[str, str]]:
     """Syllable-aware SymSpell check when KenLM C++ extension is unavailable.
 
     Splits Myanmar tokens into syllables first so valid multi-syllable words
@@ -123,10 +123,20 @@ def _check_text_symspell_only(text: str) -> List[Tuple[str, str]]:
     for tok in tokens:
         if len(tok) < 2 or tok in seen:
             continue
+        if token_cache is not None and tok in token_cache:
+            cached = token_cache[tok]
+            if cached:
+                seen.add(tok)
+                changes.append((tok, cached))
+            continue
         if _is_likely_pali(tok):
+            if token_cache is not None:
+                token_cache[tok] = None
             continue
         sylls = _split_myanmar_syllables(tok)
         if not sylls:
+            if token_cache is not None:
+                token_cache[tok] = None
             continue
         fixed_sylls = list(sylls)
         changed = False
@@ -140,11 +150,15 @@ def _check_text_symspell_only(text: str) -> List[Tuple[str, str]]:
             if sug and sug[0].term != syl and sug[0].count >= 200:
                 fixed_sylls[si] = sug[0].term
                 changed = True
-        if changed:
-            candidate = "".join(fixed_sylls)
-            if candidate != tok:
-                seen.add(tok)
-                changes.append((tok, candidate))
+        candidate = "".join(fixed_sylls) if changed else None
+        if candidate and candidate != tok:
+            if token_cache is not None:
+                token_cache[tok] = candidate
+            seen.add(tok)
+            changes.append((tok, candidate))
+        else:
+            if token_cache is not None:
+                token_cache[tok] = None
     return changes
 
 
@@ -152,16 +166,18 @@ def scan_book_spelling(
     book: dict,
     cache_root: Path,
     page_num: Optional[int] = None,
-    max_pages: int = 80,
+    max_pages: Optional[int] = None,
 ) -> dict:
     """Scan current page or book pages and return reviewable Original -> Suggested changes."""
     mode = init_spell_checker(cache_root)
     results: List[dict] = []
+    token_cache: Dict[str, Optional[str]] = {}
     pages = book.get("pages", [])
     if page_num is not None:
         target_pages = [p for p in pages if p.get("page_num") == page_num]
     else:
-        target_pages = [p for p in pages if p.get("status") == "done" and p.get("mode") != "skip"][:max_pages]
+        done_pages = [p for p in pages if p.get("status") == "done" and p.get("mode") != "skip"]
+        target_pages = done_pages[:max_pages] if max_pages else done_pages
 
     for p in target_pages:
         pnum = p.get("page_num", 0)
@@ -177,7 +193,7 @@ def scan_book_spelling(
                 except Exception:
                     changes = []
             else:
-                changes = _check_text_symspell_only(txt)
+                changes = _check_text_symspell_only(txt, token_cache=token_cache)
 
             for wrong, right in changes:
                 if not wrong or not right or wrong == right:
