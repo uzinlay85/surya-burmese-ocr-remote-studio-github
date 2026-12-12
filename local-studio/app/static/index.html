@@ -104,7 +104,7 @@
     background: var(--surface); color: var(--fg); border-color: var(--border);
     margin-bottom: -1px; padding-bottom: 7px;
   }
-  .filter-pills { display: flex; gap: 4px; padding: 7px 8px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  .filter-pills { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--border); background: var(--surface); }
   .pill {
     flex: 1; border: 1px solid var(--border); background: var(--surface); border-radius: 99px;
     padding: 3px 6px; font-size: 11px; cursor: pointer; font-weight: 600; color: var(--muted);
@@ -122,7 +122,7 @@
   .thumb { width: 34px; height: 46px; object-fit: cover; border-radius: 4px; border: 1px solid var(--border); background: #fafafa; flex-shrink: 0; }
   .pinfo { flex: 1; min-width: 0; }
   .pinfo-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
-  .pnum { font-weight: 700; font-size: 12px; }
+  .pnum { font-weight: 700; font-size: 12px; white-space: nowrap; }
   .pstats { font-size: 11px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .badge { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 99px; }
   .b-done { background: var(--green-bg); color: var(--green-fg); }
@@ -691,7 +691,11 @@ function _pageBadgeAndSub(p) {
   const bClass = p.verified ? 'b-verified' : p.status === 'done' ? 'b-done' : p.status === 'reading' ? 'b-reading' : p.status === 'error' ? 'b-err' : 'b-wait';
   const bLabel = p.verified ? '✓ Verified' : p.status === 'done' ? 'Done' : p.status === 'reading' ? 'Reading…' : p.status === 'error' ? 'Error' : 'Not read';
   const leftOut = (p.blocks || []).filter(b => b.excluded).length;
-  const sub = p.edited ? 'Edited by you' : p.status === 'done' ? `${p.blocks.length} blocks${leftOut ? ` · ${leftOut} left out` : ''}` : p.status === 'reading' ? 'Reading now' : 'Not read yet';
+  const a = getBookStartAnchor();
+  const bp = pdfPageToBookPage(p.page_num);
+  const bkPrefix = (bp !== null && (a.pdfPage > 1 || a.bookNum > 1)) ? `Bk ${bp} · ` : '';
+  const baseSub = p.edited ? 'Edited by you' : p.status === 'done' ? `${p.blocks.length} blocks${leftOut ? ` · ${leftOut} left out` : ''}` : p.status === 'reading' ? 'Reading now' : 'Not read yet';
+  const sub = bkPrefix + baseSub;
   return { bClass, bLabel, sub };
 }
 function renderPageList() {
@@ -757,7 +761,7 @@ function renderPageList() {
         <div class="page-card ${active}" data-pnum="${p.page_num}" onclick="selectPage(${p.page_num})">
           <img class="thumb" src="/api/books/${currentBook.id}/thumb/${p.page_num}" loading="lazy"/>
           <div class="pinfo">
-            <div class="pinfo-top"><span class="pnum">Page ${p.page_num}${(() => { const bp = pdfPageToBookPage(p.page_num); return (bp !== null && (anchor.pdfPage > 1 || anchor.bookNum > 1)) ? ` <span style="font-weight:500;color:#2563eb;font-size:10.5px;">(Bk ${bp})</span>` : ''; })()}</span><span style="display:flex;gap:4px;align-items:center;"><button type="button" class="c-act-btn ${(p.blocks||[]).some(b=>!b.excluded&&b.kind==='Chapter')?'ch-on':''}" title="Mark/Unmark Page as Chapter Start" onclick="event.stopPropagation();togglePageAsChapter(${p.page_num})">Ch</button><span class="badge ${bClass}">${bLabel}</span></span></div>
+            <div class="pinfo-top"><span class="pnum">Page ${p.page_num}</span><span style="display:flex;gap:4px;align-items:center;"><button type="button" class="c-act-btn ${(p.blocks||[]).some(b=>!b.excluded&&b.kind==='Chapter')?'ch-on':''}" title="Mark/Unmark Page as Chapter Start" onclick="event.stopPropagation();togglePageAsChapter(${p.page_num})">Ch</button><span class="badge ${bClass}">${bLabel}</span></span></div>
             <div class="pstats">${esc(sub)}</div>
           </div>
         </div>
