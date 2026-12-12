@@ -1,0 +1,3016 @@
+<!DOCTYPE html>
+<html lang="my">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Surya Burmese OCR Studio</title>
+<style>
+  :root {
+    --bg: #f5f6f8;
+    --surface: #ffffff;
+    --border: #e3e6ec;
+    --text: #1b1f24;
+    --muted: #656d76;
+    --accent: #0969da;
+    --accent-soft: #eaf2ff;
+    --green-bg: #dafbe1;
+    --green-fg: #116329;
+    --blue-bg: #ddf4ff;
+    --blue-fg: #0969da;
+    --gray-bg: #eef1f5;
+    --gray-fg: #57606a;
+    --danger-bg: #ffebe9;
+    --danger-fg: #cf222e;
+    --font-my: "Pyidaungsu", "Noto Sans Myanmar", "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: var(--font-my); background: var(--bg); color: var(--text);
+    height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+  }
+  /* Top Header */
+  header {
+    height: 54px; background: var(--surface); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; padding: 0 14px; gap: 14px; flex-shrink: 0;
+  }
+  .btn {
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 500;
+    font-family: inherit; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn:hover { background: #f2f4f7; }
+  .btn-primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn-primary:hover { background: #0757b8; }
+  .btn-danger { background: var(--danger-bg); color: var(--danger-fg); border-color: #ffcecb; }
+  .btn-danger:hover { background: #ffd8d5; }
+  .book-meta { display: flex; flex-direction: column; min-width: 180px; }
+  .book-title { font-weight: 700; font-size: 14px; }
+  .book-sub { font-size: 11px; color: var(--muted); }
+  .spacer { flex: 1; }
+  .prog-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 190px; }
+  .prog-label { font-size: 11px; color: var(--muted); }
+  .prog-bar { width: 190px; height: 5px; background: #e8ecf1; border-radius: 99px; overflow: hidden; }
+  .prog-fill { height: 100%; background: var(--accent); width: 0%; transition: width .25s; }
+  .engine-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 4px; }
+  .dot-ok { background: #1a7f37; }
+  .dot-err { background: #cf222e; }
+
+  /* Export dropdown */
+  .dropdown { position: relative; }
+  .dropdown-menu {
+    position: absolute; right: 0; top: 38px; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.12);
+    min-width: 210px; padding: 6px; display: none; z-index: 40;
+  }
+  .dropdown-menu.open { display: block; }
+  .dropdown-item {
+    display: block; width: 100%; text-align: left; border: none; background: transparent;
+    padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; font-family: inherit;
+  }
+  .dropdown-item:hover { background: var(--accent-soft); color: var(--accent); }
+
+  /* 4-Column Main Workspace (pdflah layout) */
+  .workspace {
+    flex: 1; display: grid; grid-template-columns: 225px 1fr 1fr 270px;
+    gap: 10px; padding: 10px; overflow: hidden;
+  }
+
+  .workspace.hide-left { grid-template-columns: 1fr 1fr 270px; }
+  .workspace.hide-right { grid-template-columns: 225px 1fr 1fr; }
+  .workspace.hide-left.hide-right { grid-template-columns: 1fr 1fr; }
+  .workspace.hide-left > .pane:nth-child(1) { display: none; }
+  .workspace.hide-right > .pane:nth-child(4) { display: none; }
+  .btn-toggle-on { background: var(--accent-soft); color: var(--accent); border-color: #93c5fd; }
+
+  .pane {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    display: flex; flex-direction: column; overflow: hidden; min-height: 0;
+  }
+  .pane-head {
+    padding: 10px 12px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0;
+  }
+  .pane-title { font-weight: 700; font-size: 13px; }
+
+  /* Col 1: Page rail */
+  .sidebar-tabs { display: flex; gap: 4px; padding: 8px 8px 0; border-bottom: 1px solid var(--border); background: #f8fafc; }
+  .sidebar-tab {
+    flex: 1; border: 1px solid transparent; border-bottom: none; background: transparent;
+    border-radius: 8px 8px 0 0; padding: 6px 8px; font-size: 12px; font-weight: 600;
+    color: var(--muted); cursor: pointer; text-align: center; white-space: nowrap;
+  }
+  .sidebar-tab:hover { color: var(--fg); background: rgba(0,0,0,.03); }
+  .sidebar-tab.active {
+    background: var(--surface); color: var(--fg); border-color: var(--border);
+    margin-bottom: -1px; padding-bottom: 7px;
+  }
+  .filter-pills { display: flex; gap: 4px; padding: 7px 8px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  .pill {
+    flex: 1; border: 1px solid var(--border); background: var(--surface); border-radius: 99px;
+    padding: 3px 6px; font-size: 11px; cursor: pointer; font-weight: 600; color: var(--muted);
+    white-space: nowrap; text-align: center;
+  }
+  .pill:hover { background: #f1f5f9; }
+  .pill.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .page-list { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .page-card {
+    display: flex; gap: 9px; padding: 7px; border-radius: 9px; cursor: pointer;
+    border: 1px solid transparent; align-items: center;
+  }
+  .page-card:hover { background: #f6f8fa; }
+  .page-card.selected { background: var(--accent-soft); border-color: #b6d4fe; }
+  .thumb { width: 34px; height: 46px; object-fit: cover; border-radius: 4px; border: 1px solid var(--border); background: #fafafa; flex-shrink: 0; }
+  .pinfo { flex: 1; min-width: 0; }
+  .pinfo-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+  .pnum { font-weight: 700; font-size: 12px; }
+  .pstats { font-size: 11px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .badge { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 99px; }
+  .b-done { background: var(--green-bg); color: var(--green-fg); }
+  .b-reading { background: var(--blue-bg); color: var(--blue-fg); }
+  .b-wait { background: var(--gray-bg); color: var(--gray-fg); }
+  .b-err { background: var(--danger-bg); color: var(--danger-fg); }
+  .b-verified { background: #e0f2fe; color: #0369a1; }
+  .sc-mark.sc-active { outline: 2px solid #2563eb; background: #dbeafe; }
+
+  /* Col 2: PDF Viewer with bbox overlays */
+  .pdf-scroll { flex: 1; overflow: auto; background: #eef1f5; padding: 14px; text-align: center; }
+  .zoom-btn-active { background: #2563eb !important; color: #fff !important; border-color: #2563eb !important; }
+  .pdf-stage { position: relative; display: inline-block; box-shadow: 0 4px 16px rgba(0,0,0,.1); background: #fff; }
+  .pdf-stage img { display: block; max-width: none; }
+  .bbox-layer { position: absolute; inset: 0; }
+  .bbox {
+    position: absolute; border: 1.5px solid #2b7de9; background: rgba(43,125,233,.06);
+    cursor: pointer; transition: background .12s;
+  }
+  .bbox:hover { background: rgba(43,125,233,.18); }
+  .bbox.heading { border-color: #d1242f; background: rgba(209,36,47,.06); }
+  .bbox.excluded { border: 1.5px dashed #d4a72c; background: rgba(212,167,44,.12); }
+  .bbox.selected { border-width: 2.5px; background: rgba(9,105,218,.22); box-shadow: 0 0 0 2px rgba(9,105,218,.25); }
+  .bbox-tag {
+    position: absolute; left: -16px; top: -2px; font-size: 10px; font-weight: 700;
+    color: #0969da; background: rgba(255,255,255,.9); padding: 0 3px; border-radius: 3px;
+  }
+  .shortcut-bar {
+    font-size: 11px; color: var(--muted); padding: 6px 12px; border-top: 1px solid var(--border);
+    background: #fafbfc;
+  }
+
+  /* Col 3: Result pane */
+  .seg-tabs { display: flex; background: #eef1f5; border-radius: 8px; padding: 2px; gap: 2px; }
+  .seg-tab {
+    border: none; background: transparent; padding: 4px 10px; border-radius: 6px;
+    font-size: 12px; font-weight: 600; cursor: pointer; color: var(--muted); font-family: inherit;
+  }
+  .seg-tab.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .result-body { flex: 1; overflow-y: auto; padding: 16px 18px; line-height: 1.9; font-size: 15px; }
+  .res-block {
+    display: flex; gap: 10px; padding: 6px 8px; border-radius: 8px; cursor: pointer; margin-bottom: 6px;
+  }
+  .res-block:hover { background: #f6f8fa; }
+  .res-block.selected { background: var(--accent-soft); }
+  .res-block.excluded { opacity: .42; text-decoration: line-through; }
+  .res-num { width: 22px; text-align: right; font-size: 11px; color: var(--muted); padding-top: 4px; flex-shrink: 0; }
+  .res-content { flex: 1; min-width: 0; }
+  .res-heading { font-size: 19px; font-weight: 700; }
+  .res-content table { border-collapse: collapse; width: 100%; font-size: 13px; margin: 6px 0; }
+  .res-content th, .res-content td { border: 1px solid #cbd2d9; padding: 5px 8px; }
+  .res-content table.toc-table th, .res-content table.toc-table td { border: none; border-bottom: 1px solid #edf0f3; padding: 4px 8px; }
+  .res-content table.toc-table th { border-bottom: 1.5px solid #9aa4b2; font-weight: 700; }
+  .edit-area {
+    width: 100%; min-height: 70px; font-family: var(--font-my); font-size: 14px; line-height: 1.7;
+    padding: 8px; border: 1px solid var(--border); border-radius: 8px; resize: vertical;
+  }
+  .raw-html { width: 100%; height: 100%; font-family: Consolas, monospace; font-size: 12px; border: none; outline: none; resize: none; }
+
+  /* Col 4: Inspector */
+  .inspector-body { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 14px; }
+  .sec-label { font-size: 12px; font-weight: 700; color: var(--text); margin-bottom: 6px; }
+  .mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .mode-btn {
+    text-align: left; border: 1px solid var(--border); background: var(--surface);
+    border-radius: 9px; padding: 8px 9px; cursor: pointer; font-family: inherit;
+  }
+  .mode-btn.active { border: 2px solid var(--accent); background: var(--accent-soft); }
+  .mode-btn b { display: block; font-size: 12px; }
+  .mode-btn span { font-size: 10px; color: var(--muted); }
+  .block-preview {
+    background: #f6f8fa; border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px; font-size: 12px; max-height: 76px; overflow: hidden;
+  }
+  select.field {
+    width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; font-family: inherit; font-size: 13px;
+  }
+  .excl-chip {
+    display: flex; align-items: center; justify-content: space-between; background: #fff8c5;
+    border: 1px solid #eed87b; border-radius: 6px; padding: 4px 8px; font-size: 11px; margin-bottom: 4px;
+  }
+  .excl-chip button { border: none; background: transparent; cursor: pointer; font-weight: 700; }
+
+  /* Books Modal / Empty state */
+  .empty-state {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  }
+  .drop-zone {
+    border: 2px dashed #b6c2cf; border-radius: 16px; padding: 42px 54px; text-align: center;
+    background: var(--surface); cursor: pointer; max-width: 520px;
+  }
+  .drop-zone:hover { border-color: var(--accent); background: var(--accent-soft); }
+  .book-list-box { width: 520px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+  .book-row { display: flex; align-items: center; justify-content: space-between; padding: 8px; border-radius: 8px; cursor: pointer; }
+  .book-row:hover { background: #f6f8fa; }
+  .contents-item { padding: 7px 10px; border-radius: 7px; cursor: pointer; font-size: 12px; border-bottom: 1px solid #f0f2f4; }
+  .contents-item:hover { background: #f3f4f6; }
+  .contents-item .c-pg { float: right; font-size: 10px; color: var(--muted); }
+  .contents-h1 { font-weight: 700; color: #111827; }
+  .contents-h2 { font-weight: 600; padding-left: 14px; color: #1f2937; }
+  .contents-h3 { font-weight: 500; padding-left: 24px; color: #4b5563; }
+  .toast-bar { position: fixed; bottom: 18px; right: 20px; background: #1f2937; color: #fff; padding: 9px 14px; border-radius: 9px; font-size: 12.5px; z-index: 90; box-shadow: 0 6px 20px rgba(0,0,0,.22); display: none; }
+  .fmt-row { display: flex; gap: 5px; flex-wrap: wrap; margin: 8px 0; }
+  .fmt-btn { padding: 4px 9px; border: 1px solid var(--border); background: #fff; border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 600; }
+  .fmt-btn:hover { background: #f3f4f6; }
+  .contents-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; border-radius: 7px; border-bottom: 1px solid #f0f2f4; font-size: 12px; }
+  .contents-row:hover { background: #f3f4f6; }
+  .contents-title { flex: 1; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .contents-acts { display: flex; gap: 3px; align-items: center; flex-shrink: 0; }
+  .c-act-btn { border: 1px solid #d0d7de; background: #fff; border-radius: 4px; padding: 1px 5px; font-size: 10px; cursor: pointer; font-weight: 600; color: #374151; }
+  .c-act-btn:hover { background: #e5e7eb; }
+  .c-act-btn.ch-on { background: #dbeafe; border-color: #3b82f6; color: #1d4ed8; }
+  .c-act-btn.sec-on { background: #f3e8ff; border-color: #a855f7; color: #6b21a8; }
+
+.sc-mark { background: #fee2e2; color: #991b1b; border-bottom: 2.5px solid #dc2626; box-shadow: 0 0 0 1px #fca5a5; font-weight: 700; cursor: pointer; border-radius: 4px; padding: 1px 4px; transition: background .15s; }
+.sc-mark:hover { background: #fecaca; }
+.sc-mark.sc-pali { background: #fef3c7; color: #92400e; border-bottom-color: #d97706; box-shadow: 0 0 0 1px #fcd34d; }
+.sc-mark.sc-pali:hover { background: #fde68a; }
+.sc-chip { display:inline-flex; align-items:center; gap:4px; background:#fff; border:1px solid #fca5a5; color:#991b1b; border-radius:999px; padding:2px 8px; font-size:11.5px; cursor:pointer; }
+.sc-chip:hover { background:#fef2f2; }
+.res-block.has-sc { border-left: 3px solid #ef4444; background: #fffafa; }
+.sc-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:7px 10px; margin-bottom:10px; font-size:12px; }
+.sc-popover { position:fixed; z-index:80; background:#fff; border:1px solid #cbd5e1; border-radius:10px; box-shadow:0 10px 28px rgba(0,0,0,.18); padding:10px 12px; width:320px; font-size:12.5px; }
+
+</style>
+</head>
+<body>
+<header>
+  <button class="btn" id="btnBooks">‹ Books</button>
+  <div class="book-meta">
+    <div class="book-title" id="hdrTitle">Surya Burmese OCR Studio</div>
+    <div class="book-sub" id="hdrSub">pndaza/surya-ocr-burmese-8bit-GGUF</div>
+  </div>
+  <span id="engineStatus" style="font-size:12px;color:var(--muted);">
+    <span class="engine-dot dot-err" id="engineDot"></span><span id="engineText">Checking llama-server…</span>
+  </span>
+  <div class="spacer"></div>
+  <div class="prog-wrap" id="progWrap" style="display:none;">
+    <div class="prog-label" id="progLabel">Reading 0 of 0</div>
+    <div class="prog-bar"><div class="prog-fill" id="progFill"></div></div>
+  </div>
+  <button class="btn btn-toggle-on" id="btnTogglePages" style="display:none;" title="ဘယ်ဘက် Pages စာရင်း ဖွင့်/ပိတ်" onclick="togglePane('left')">◧ Pages</button>
+  <button class="btn btn-toggle-on" id="btnToggleInsp" style="display:none;" title="ညာဘက် Inspector ဖွင့်/ပိတ်" onclick="togglePane('right')">◨ Inspector</button>
+  <button class="btn" id="btnToggleFocus" style="display:none;" title="စာတိုက်ဆိုင်ရန် PDF + Result နှစ်ကော်လံ အပြည့်ကြည့်ရန် (F)" onclick="toggleFocusMode()">⛶ Focus</button>
+  <button class="btn" id="btnUndo" style="display:none;" title="Undo (Ctrl+Z)" onclick="undoAction()">↶ Undo</button>
+  <button class="btn" id="btnRedo" style="display:none;" title="Redo (Ctrl+Shift+Z)" onclick="redoAction()">↷ Redo</button>
+  <button class="btn" id="btnModels" onclick="openModelsModal()">Colab GPU URL</button>
+  <button class="btn" id="btnGemini" onclick="openGeminiModal()" title="Gemini API Key ဖြင့် စာလုံးပေါင်းစစ်ဆေးရန်">✨ Gemini API</button>
+  <button class="btn" id="btnAbout" onclick="openAboutModal()" title="About &amp; Credits">ⓘ About</button>
+  <button class="btn" id="btnPause" style="display:none;">Pause</button>
+  <div class="dropdown" id="exportWrap" style="display:none;">
+    <button class="btn btn-primary" id="btnExport">Export ▾</button>
+    <div class="dropdown-menu" id="exportMenu">
+      <button class="dropdown-item" style="font-weight:600;color:#1d4ed8;" onclick="openExportModal()">Export Settings (Title / Author / Cover)…</button>
+      <div style="border-top:1px solid #e5e7eb;margin:4px 0;"></div>
+      <button class="dropdown-item" onclick="exportBook('docx')">Word (.docx — Pyidaungsu)</button>
+      <button class="dropdown-item" onclick="exportBook('chapters_zip')">Word Chapters (.zip — Pyidaungsu)</button>
+      <button class="dropdown-item" onclick="exportBook('epub')">EPUB E-Book (.epub)</button>
+      <button class="dropdown-item" onclick="exportBook('html')">HTML Document (.html)</button>
+      <button class="dropdown-item" onclick="exportBook('md')">Markdown (.md)</button>
+      <button class="dropdown-item" onclick="exportBook('txt')">Plain Text (.txt)</button>
+    </div>
+  </div>
+</header>
+
+<!-- Books Landing / Upload -->
+<div class="empty-state" id="booksView">
+  <div class="drop-zone" id="dropZone">
+    <h2 style="margin:0 0 8px 0;">PDF စာအုပ် သို့မဟုတ် ပုံ ထည့်သွင်းပါ</h2>
+    <p style="margin:0 0 16px 0;color:var(--muted);font-size:13px;">
+      Drag &amp; drop a scanned Burmese / Pāḷi / Nissaya PDF or PNG/JPG image here
+    </p>
+    <input type="file" id="fileInput" accept=".pdf,.png,.jpg,.jpeg,.webp" style="display:none;"/>
+    <button class="btn btn-primary" onclick="document.getElementById('fileInput').click()">Open PDF / Image…</button>
+  </div>
+  <div class="book-list-box" id="recentBooksBox" style="display:none;">
+    <div class="sec-label">Recent Books</div>
+    <div id="recentBooksList"></div>
+  </div>
+</div>
+
+<!-- 4-Column pdflah Workspace -->
+<div class="workspace" id="workspaceView" style="display:none;">
+  <!-- Column 1: Pages -->
+  <div class="pane">
+    <div class="sidebar-tabs">
+      <button class="sidebar-tab active" id="tabSidebarPages" onclick="setSidebarMode('pages')">Pages</button>
+      <button class="sidebar-tab" id="tabSidebarContents" onclick="setSidebarMode('contents')">Contents <span id="cntContents" style="font-size:10.5px;opacity:.75;">0</span></button>
+    </div>
+    <div class="filter-pills" id="pageFilterPills">
+      <button class="pill active" data-filter="all" onclick="setFilter('all')">All <span id="cntAll">0</span></button>
+      <button class="pill" data-filter="check" onclick="setFilter('check')">Check <span id="cntCheck">0</span></button>
+      <button class="pill" data-filter="edited" onclick="setFilter('edited')">Edited <span id="cntEdited">0</span></button>
+      <button class="pill" data-filter="verified" onclick="setFilter('verified')">Verified <span id="cntVerified">0</span></button>
+    </div>
+    <div class="page-list" id="pageList"></div>
+  </div>
+
+  <!-- Column 2: PDF Viewer -->
+  <div class="pane">
+    <div class="pane-head">
+      <div style="display:flex;align-items:center;gap:4px;"><button class="btn" style="padding:2px 6px;font-size:11px;" title="Previous page (↑)" onclick="stepPage(-1)">◀</button><span class="pane-title" id="pdfTitle">PDF · page 1</span><button class="btn" style="padding:2px 6px;font-size:11px;" title="Next page (↓)" onclick="stepPage(1)">▶</button></div>
+      <div style="display:flex;align-items:center;gap:6px;font-size:12px;">
+        <label style="cursor:pointer;margin-right:4px;"><input type="checkbox" id="chkBlocks" checked onchange="renderPdfOverlays()"/> Show blocks</label>
+        <button class="btn zoom-btn-active" id="btnFitPage" style="padding:2px 7px;font-size:11px;" title="စာမျက်နှာတစ်ခုလုံး အပြည့်ကြည့်ရန်" onclick="setZoomMode('page')">Fit</button>
+        <button class="btn" id="btnFitWidth" style="padding:2px 7px;font-size:11px;" title="အကျယ်အပြည့်ကြည့်ရန်" onclick="setZoomMode('width')">Width</button>
+        <button class="btn" style="padding:2px 7px;" onclick="stepZoom(-1)">−</button>
+        <span id="zoomLabel" style="min-width:38px;text-align:center;">Fit</span>
+        <button class="btn" style="padding:2px 7px;" onclick="stepZoom(1)">+</button>
+      </div>
+    </div>
+    <div class="pdf-scroll" id="pdfScroll">
+      <div class="pdf-stage" id="pdfStage">
+        <img id="pdfImg" src="" alt="Page"/>
+        <div class="bbox-layer" id="bboxLayer"></div>
+      </div>
+    </div>
+    <div class="shortcut-bar">↑↓ pages · V verify+next · N next issue · Enter/I spell pop · R read again · Ctrl+wheel zoom</div>
+  </div>
+
+  <!-- Column 3: Result Pane -->
+  <div class="pane">
+    <div class="pane-head">
+      <div style="display:flex;align-items:center;gap:8px;"><span class="pane-title">Result</span><span id="saveState" style="font-size:11px;color:#116329;font-weight:600;"></span></div>
+      <div class="seg-tabs">
+        <button class="seg-tab active" data-tab="read" onclick="setResultTab('read')">Read</button>
+        <button class="seg-tab" data-tab="edit" onclick="setResultTab('edit')">Edit text</button>
+        <button class="seg-tab" data-tab="html" onclick="setResultTab('html')">HTML</button>
+        <button class="seg-tab" id="btnInlineSpell" onclick="toggleInlineSpellCheck()" title="စာမျက်နှာထဲတွင် စာလုံးပေါင်း တိုက်ရိုက်စစ်ဆေးရန်">Spell Check</button>
+      </div>
+    </div>
+    <div class="result-body" id="resultBody"></div>
+  </div>
+
+  <!-- Column 4: Inspector -->
+  <div class="pane">
+    <div class="pane-head">
+      <span class="pane-title" id="inspPageTitle">Page 1</span>
+      <span class="badge b-wait" id="inspBadge">Not read</span>
+    </div>
+    <div class="inspector-body">
+      <div>
+        <div class="sec-label">Convert this page as</div>
+        <div class="mode-grid">
+          <button class="mode-btn" data-mode="ocr" onclick="setPageMode('ocr')"><b>OCR</b><span>Read image</span></button>
+          <button class="mode-btn" data-mode="text_layer" onclick="setPageMode('text_layer')"><b>Text layer</b><span>PDF's text</span></button>
+          <button class="mode-btn" data-mode="picture" onclick="setPageMode('picture')"><b>Picture</b><span>Keep image</span></button>
+          <button class="mode-btn" data-mode="skip" onclick="setPageMode('skip')"><b>Skip</b><span>Leave out</span></button>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        <button class="btn btn-primary" id="btnVerifyNext" style="justify-content:center;" onclick="verifyAndNextPage()">✓ Verify & Next (V)</button>
+        <button class="btn" style="justify-content:center;" onclick="readPageAgain()">Read page again</button>
+        <div style="font-size:11px;color:var(--muted);">Alternates image resolution if a page needs a cleaner retry.</div>
+        <button class="btn" style="justify-content:center;" onclick="togglePageAsChapter(currentPageNum)">Mark / Unmark Page as Chapter Start (အခန်းအစ)</button>
+        <button class="btn" style="border:none;color:var(--accent);padding:4px 0;justify-content:flex-start;" onclick="undoPageEdits()">Undo my edits on this page</button>
+      </div>
+
+      <div id="blockInspector" style="display:none;border-top:1px solid var(--border);padding-top:12px;">
+        <div class="sec-label" id="blkTitle">Block 1</div>
+        <div class="block-preview" id="blkPreview"></div>
+        <div style="margin:10px 0;">
+          <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Kind</div>
+          <select class="field" id="blkKind" onchange="updateSelectedBlockKind(this.value)">
+            <option>Paragraph</option>
+            <option>Chapter</option>
+            <option>Heading</option>
+            <option>Section</option>
+            <option>Bold text</option>
+            <option>Italic text</option>
+            <option>Table</option>
+            <option>Page Header</option>
+            <option>Page Footer</option>
+            <option>Footnote</option>
+          </select>
+        </div>
+        <div class="fmt-row">
+          <button class="fmt-btn" title="Move Up (Alt+↑)" onclick="moveSelectedBlock(-1)">▲ Up</button>
+          <button class="fmt-btn" title="Move Down (Alt+↓)" onclick="moveSelectedBlock(1)">▼ Down</button>
+          <button class="fmt-btn" title="Bold block" onclick="toggleSelectedBoldItalic('Bold text')"><b>B</b></button>
+          <button class="fmt-btn" title="Italic block" onclick="toggleSelectedBoldItalic('Italic text')"><i>I</i></button>
+          <button class="fmt-btn" title="Split block at line breaks" onclick="splitSelectedBlockAtLines()">Split lines</button>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <button class="btn" id="btnSimilarHeading" style="display:none;justify-content:center;color:#1d4ed8;border-color:#93c5fd;" onclick="applySimilarHeadingKind()">All similar headings</button>
+          <button class="btn" style="justify-content:center;" onclick="formatSelectedAsToc()">Format as TOC Table (မာတိကာဇယား)</button>
+          <button class="btn" id="btnToggleExcl" style="justify-content:center;" onclick="toggleSelectedBlockExcluded()">Leave out of this page</button>
+          <button class="btn btn-danger" style="justify-content:center;" onclick="removeBlockFromAllPages()">Remove from all pages</button>
+        </div>
+      </div>
+
+      <div style="border-top:1px solid var(--border);padding-top:12px;">
+        <div class="sec-label">Left out on every page</div>
+        <div id="globalExclList" style="font-size:11px;color:var(--muted);">Nothing yet. Use "Remove from all pages" on a running header or page number.</div>
+      </div>
+
+      <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:12px;">
+        <div class="sec-label">Smart Book Tools</div>
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <button class="btn" style="justify-content:center;font-size:12px;" onclick="openRunningHeadsModal()">Auto-Detect Headers / Footers</button>
+          <button class="btn" style="justify-content:center;font-size:12px;" onclick="runSmartCheckScan()">Smart Check Scan (အမှားစစ်)</button>
+          <button class="btn" style="justify-content:center;font-size:12px;" onclick="runAutoClassifyHeadings()">Auto-Classify Chapters &amp; Sections</button>
+          <button class="btn" style="justify-content:center;font-size:12px;" onclick="runCleanFalseHeadings()">Clean False Headings</button>
+          <button class="btn" style="justify-content:center;font-size:12px;" onclick="openFindReplaceModal()">Global Find &amp; Replace…</button>
+          <button class="btn" style="justify-content:center;font-size:12px;" onclick="runMyanmarNormalize()">Normalize Myanmar Unicode</button>
+          <button class="btn" style="justify-content:center;font-size:12px;" onclick="startInlineSpellCheck()">Burmese Spell Check (Review)…</button>
+        </div>
+        <div id="smartToolStatus" style="font-size:11px;color:var(--muted);margin-top:6px;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- Models Backup / Restore & Custom Folder Modal -->
+<div id="modelsModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:60;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:12px;width:580px;max-width:94vw;padding:22px 24px;box-shadow:0 16px 40px rgba(0,0,0,.22);">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <h3 style="margin:0;font-size:17px;">Colab / Kaggle Remote T4 GPU ချိတ်ဆက်ရန်</h3>
+      <button class="btn" onclick="closeModelsModal()">Close</button>
+    </div>
+    <p style="font-size:12.5px;color:#555;margin:0 0 14px;line-height:1.5;">
+      Colab (သို့) Kaggle တွင် <b>Surya_Colab_GPU_Worker.ipynb</b> ကို Run ပြီး ထွက်လာသည့် <b>Remote GPU URL</b> နှင့် <b>API Key</b> ကို ထည့်ပါ။ URL ၂ ခု ထည့်ပါက <b>2× အမြန်နှုန်း</b> ဖြင့် စာမျက်နှာ ၂ မျက်နှာ ပြိုင်ဖတ်ပေးပါမည်။
+    </p>
+    <div style="border:1px solid #e5e7eb;border-radius:8px;padding:12px;margin-bottom:10px;background:#f9fafb;">
+      <div style="font-weight:600;font-size:13px;margin-bottom:6px;">Worker 1 (Colab / Kaggle T4)</div>
+      <input id="w1Url" type="text" placeholder="https://xxxx.trycloudflare.com" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;margin-bottom:6px;font-size:13px;box-sizing:border-box;">
+      <input id="w1Key" type="text" placeholder="API Key (surya-...)" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;">
+    </div>
+    <div style="border:1px solid #e5e7eb;border-radius:8px;padding:12px;margin-bottom:12px;background:#f9fafb;">
+      <div style="font-weight:600;font-size:13px;margin-bottom:6px;">Worker 2 (Optional — 2× Speed အတွက် ဒုတိယ Colab/Kaggle)</div>
+      <input id="w2Url" type="text" placeholder="https://yyyy.trycloudflare.com (မထည့်လည်း ရပါသည်)" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;margin-bottom:6px;font-size:13px;box-sizing:border-box;">
+      <input id="w2Key" type="text" placeholder="API Key 2 (Optional)" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;">
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:8px 12px;margin-bottom:10px;">
+      <span style="font-size:12.5px;font-weight:600;">OCR Speed — Pages read at once per worker:</span>
+      <select id="workerConcurrency" style="padding:5px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12.5px;">
+        <option value="1">1 (Default)</option>
+        <option value="2">2</option>
+        <option value="3">3</option>
+        <option value="4">4</option>
+      </select>
+    </div>
+    <div id="remoteTestResult" style="font-size:12.5px;margin-bottom:12px;min-height:18px;color:#334155;"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;">
+      <button class="btn" onclick="testRemoteWorkers()">Test Connection</button>
+      <button class="btn primary" onclick="saveRemoteWorkers()">Save &amp; Connect</button>
+    </div>
+  </div>
+</div>
+
+<script>
+
+async function openModelsModal() {
+  document.getElementById('modelsModal').style.display = 'flex';
+  document.getElementById('modelsMsg').textContent = '';
+  const info = await api('/api/models/info');
+  document.getElementById('inpModelsDir').value = info.models_dir || '';
+  document.getElementById('modelsFileList').innerHTML = info.files.map(f =>
+    `<div>${f.exists ? '✅' : '❌'} <b>${esc(f.name)}</b> — ${f.exists ? f.size_mb + ' MB' : 'Not found'}</div>`
+  ).join('') + `<div style="margin-top:4px;">${info.llama_installed ? '✅' : '❌'} <b>llama-server.exe</b></div>`;
+}
+function closeModelsModal() {
+  document.getElementById('modelsModal').style.display = 'none';
+}
+async function saveModelsDir() {
+  const path = document.getElementById('inpModelsDir').value.trim();
+  document.getElementById('modelsMsg').textContent = 'Saving…';
+  try {
+    const res = await api('/api/models/set_dir', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path })
+    });
+    document.getElementById('modelsMsg').textContent = '✓ Saved folder: ' + res.models_dir;
+    openModelsModal();
+  } catch (e) { document.getElementById('modelsMsg').textContent = 'Error: ' + e.message; }
+}
+async function runModelBackup() {
+  const path = document.getElementById('inpBackupDir').value.trim();
+  const include_runtime = document.getElementById('chkIncludeRuntime').checked;
+  document.getElementById('modelsMsg').textContent = 'Copying models to backup folder…';
+  try {
+    const res = await api('/api/models/backup', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path, include_runtime })
+    });
+    document.getElementById('modelsMsg').textContent = `✓ Backed up ${res.copied_mb} MB successfully!`;
+  } catch (e) { document.getElementById('modelsMsg').textContent = 'Error: ' + e.message; }
+}
+async function runModelRestore() {
+  const path = document.getElementById('inpBackupDir').value.trim();
+  document.getElementById('modelsMsg').textContent = 'Restoring models from backup folder…';
+  try {
+    const res = await api('/api/models/restore', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path })
+    });
+    document.getElementById('modelsMsg').textContent = `✓ Restored ${res.copied_mb} MB! Restart app to load.`;
+    openModelsModal();
+  } catch (e) { document.getElementById('modelsMsg').textContent = 'Error: ' + e.message; }
+}
+
+let currentBook = null;
+let currentPageNum = 1;
+let selectedBlockIdx = null;
+let pageFilter = 'all';
+let resultTab = 'read';
+let zoom = 0.72;
+let pdfZoomMode = 'page';
+let pollTimer = null;
+let autoSaveTimer = null;
+let dirtyBlocks = false;
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, opts);
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+async function checkHealth() {
+  try {
+    const h = await api('/api/health');
+    document.getElementById('engineDot').className = 'engine-dot ' + (h.llama_ready ? 'dot-ok' : 'dot-err');
+    document.getElementById('engineText').textContent = h.llama_ready ? `Remote T4 GPU Ready (${h.workers_online}x)` : (h.workers_configured ? 'Remote GPU Offline — Click Colab GPU URL' : 'Click Colab GPU URL to Connect');
+  } catch {
+    document.getElementById('engineDot').className = 'engine-dot dot-err';
+    document.getElementById('engineText').textContent = 'Server offline';
+  }
+}
+
+async function loadBooksList() {
+  const data = await api('/api/books');
+  const box = document.getElementById('recentBooksBox');
+  const list = document.getElementById('recentBooksList');
+  if (!data.books.length) { box.style.display = 'none'; return; }
+  box.style.display = 'block';
+  list.innerHTML = data.books.map(b => `
+    <div class="book-row" onclick="openBook('${b.id}')">
+      <div><b>${esc(b.title)}</b><div style="font-size:11px;color:var(--muted);">${b.done_count} / ${b.page_count} pages done</div></div>
+      <button class="btn btn-danger" onclick="event.stopPropagation(); deleteBook('${b.id}')">Delete</button>
+    </div>
+  `).join('');
+}
+
+async function deleteBook(id) {
+  await api(`/api/books/${id}/delete`, { method: 'POST' });
+  loadBooksList();
+}
+
+async function openBook(id) {
+  currentBook = await api(`/api/books/${id}`);
+  undoStack = [];
+  redoStack = [];
+  const totalP = (currentBook.pages || []).length || 1;
+  currentPageNum = Math.max(1, Math.min(totalP, currentBook.last_page || 1));
+  selectedBlockIdx = null;
+  syncSpellSessionFromBook();
+  showWorkspace(true);
+  renderAll();
+  if (currentPageNum > 1) {
+    setTimeout(() => {
+      const card = document.querySelector(`.page-card[data-pnum="${currentPageNum}"]`);
+      if (card) card.scrollIntoView({ block: 'center' });
+    }, 60);
+  }
+  startPolling();
+}
+
+function showWorkspace(yes) {
+  document.getElementById('booksView').style.display = yes ? 'none' : 'flex';
+  document.getElementById('workspaceView').style.display = yes ? 'grid' : 'none';
+  document.getElementById('progWrap').style.display = yes ? 'flex' : 'none';
+  document.getElementById('btnPause').style.display = yes ? 'inline-flex' : 'none';
+  document.getElementById('exportWrap').style.display = yes ? 'block' : 'none';
+  document.getElementById('btnTogglePages').style.display = yes ? 'inline-flex' : 'none';
+  document.getElementById('btnToggleInsp').style.display = yes ? 'inline-flex' : 'none';
+  document.getElementById('btnToggleFocus').style.display = yes ? 'inline-flex' : 'none';
+  if (yes) applyWorkspaceLayout();
+  document.getElementById('btnUndo').style.display = yes ? 'inline-flex' : 'none';
+  document.getElementById('btnRedo').style.display = yes ? 'inline-flex' : 'none';
+  if (!yes) {
+    if (pollTimer) clearInterval(pollTimer);
+    document.getElementById('hdrTitle').textContent = 'Surya Burmese OCR Studio';
+    document.getElementById('hdrSub').textContent = 'pndaza/surya-ocr-burmese-8bit-GGUF';
+    loadBooksList();
+  }
+}
+
+let _pollBusy = false;
+function _isAnyModalOpen() {
+  return ['exportModal', 'runningHeadsModal', 'modelsModal', 'findReplaceModal', 'spellCheckModal', 'geminiModal', 'aboutModal'].some(id => {
+    const el = document.getElementById(id);
+    return el && el.style.display === 'flex';
+  });
+}
+function startPolling() {
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = setInterval(async () => {
+    if (!currentBook || _pollBusy || _isAnyModalOpen()) return;
+    _pollBusy = true;
+    try {
+      const fresh = await api(`/api/books/${currentBook.id}`);
+      const prevPage = getPage();
+      currentBook = fresh;
+      renderHeader();
+      renderPageList();
+      const nowPage = getPage();
+      if (!dirtyBlocks && resultTab !== 'edit' && prevPage && nowPage && (prevPage.status !== nowPage.status || prevPage.blocks.length !== nowPage.blocks.length)) {
+        renderCurrentPage();
+      }
+    } catch (e) {
+    } finally {
+      _pollBusy = false;
+    }
+  }, 2000);
+}
+
+function getPage() {
+  if (!currentBook) return null;
+  return currentBook.pages[currentPageNum - 1] || null;
+}
+
+function renderAll() {
+  renderHeader();
+  renderPageList();
+  renderCurrentPage();
+}
+
+function renderHeader() {
+  if (!currentBook) return;
+  const pages = currentBook.pages;
+  const done = pages.filter(p => p.status === 'done').length;
+  const remaining = pages.filter(p => p.status === 'not_read' || p.status === 'reading').length;
+  const pct = pages.length ? Math.round((done / pages.length) * 100) : 0;
+  const etaMin = Math.ceil((remaining * (currentBook.avg_sec_per_page || 6.5)) / 60);
+
+  document.getElementById('hdrTitle').textContent = currentBook.title;
+  document.getElementById('hdrSub').textContent = `${pages.length} pages · read with Surya Burmese OCR`;
+  document.getElementById('progLabel').textContent =
+    remaining > 0 ? `Reading ${done} of ${pages.length} · about ${etaMin} min left` : `Completed ${done} of ${pages.length}`;
+  document.getElementById('progFill').style.width = `${pct}%`;
+  document.getElementById('btnPause').textContent = currentBook.paused ? 'Resume' : 'Pause';
+}
+
+let _lastListKey = '';
+function _pageBadgeAndSub(p) {
+  const bClass = p.verified ? 'b-verified' : p.status === 'done' ? 'b-done' : p.status === 'reading' ? 'b-reading' : p.status === 'error' ? 'b-err' : 'b-wait';
+  const bLabel = p.verified ? '✓ Verified' : p.status === 'done' ? 'Done' : p.status === 'reading' ? 'Reading…' : p.status === 'error' ? 'Error' : 'Not read';
+  const leftOut = (p.blocks || []).filter(b => b.excluded).length;
+  const sub = p.edited ? 'Edited by you' : p.status === 'done' ? `${p.blocks.length} blocks${leftOut ? ` · ${leftOut} left out` : ''}` : p.status === 'reading' ? 'Reading now' : 'Not read yet';
+  return { bClass, bLabel, sub };
+}
+function renderPageList() {
+  if (!currentBook) return;
+  const pages = currentBook.pages;
+  let contentsCnt = 0;
+  const headingEntries = [];
+  for (const p of pages) {
+    if (p.mode === 'skip') continue;
+    (p.blocks || []).forEach((b, bi) => {
+      if (!b.excluded && ['Chapter', 'Heading', 'Section'].includes(b.kind) && (b.text || '').trim()) {
+        contentsCnt++;
+        headingEntries.push({ page_num: p.page_num, block_idx: bi, kind: b.kind, text: b.text.trim() });
+      }
+    });
+  }
+  document.getElementById('cntAll').textContent = pages.length;
+  const cEl = document.getElementById('cntContents');
+  if (cEl) cEl.textContent = contentsCnt;
+  document.getElementById('cntCheck').textContent = pages.filter(p => p.needs_check || p.status === 'error').length;
+  document.getElementById('cntEdited').textContent = pages.filter(p => p.edited).length;
+  const vEl = document.getElementById('cntVerified');
+  if (vEl) vEl.textContent = pages.filter(p => p.verified).length;
+  if (pageFilter === 'contents') {
+    const el = document.getElementById('pageList');
+    const cKey = 'contents|' + headingEntries.map(h => h.page_num + ':' + h.block_idx + ':' + h.kind + ':' + h.text.slice(0,15)).join('|');
+    if (cKey !== _lastListKey) {
+      _lastListKey = cKey;
+      el.innerHTML = headingEntries.map(h => {
+        const cls = h.kind === 'Chapter' ? 'contents-h1' : (h.kind === 'Section' ? 'contents-h3' : 'contents-h2');
+        const chCls = h.kind === 'Chapter' ? 'c-act-btn ch-on' : 'c-act-btn';
+        const secCls = h.kind === 'Section' ? 'c-act-btn sec-on' : 'c-act-btn';
+        return `<div class="contents-row ${cls}">
+          <span class="contents-title" title="${escAttr(h.text)}" onclick="jumpToContentBlock(${h.page_num}, ${h.block_idx})">${esc(h.text.slice(0, 42))}</span>
+          <span class="contents-acts">
+            <span style="font-size:10px;color:var(--muted);margin-right:2px;">p.${h.page_num}</span>
+            <button type="button" class="${chCls}" title="Mark as Chapter Start (h1)" onclick="event.stopPropagation();setHeadingKindFromContents(${h.page_num},${h.block_idx},'Chapter')">Ch</button>
+            <button type="button" class="${secCls}" title="Mark as Section (h3)" onclick="event.stopPropagation();setHeadingKindFromContents(${h.page_num},${h.block_idx},'Section')">Sec</button>
+            <button type="button" class="c-act-btn" title="Not a heading (Paragraph)" onclick="event.stopPropagation();setHeadingKindFromContents(${h.page_num},${h.block_idx},'Paragraph')">×</button>
+          </span>
+        </div>`;
+      }).join('') || '<div style="padding:14px;color:var(--muted);font-size:12px;">No Chapter / Heading / Section blocks yet.</div>';
+    }
+    return;
+  }
+
+  const filtered = pages.filter(p => {
+    if (pageFilter === 'check') return p.needs_check || p.status === 'error';
+    if (pageFilter === 'edited') return p.edited;
+    if (pageFilter === 'verified') return !!p.verified;
+    return true;
+  });
+
+  const el = document.getElementById('pageList');
+  const listKey = `${currentBook.id}|${pageFilter}|${filtered.map(p => p.page_num).join(',')}`;
+  if (listKey !== _lastListKey) {
+    _lastListKey = listKey;
+    el.innerHTML = filtered.map(p => {
+      const active = p.page_num === currentPageNum ? 'selected' : '';
+      const { bClass, bLabel, sub } = _pageBadgeAndSub(p);
+      return `
+        <div class="page-card ${active}" data-pnum="${p.page_num}" onclick="selectPage(${p.page_num})">
+          <img class="thumb" src="/api/books/${currentBook.id}/thumb/${p.page_num}" loading="lazy"/>
+          <div class="pinfo">
+            <div class="pinfo-top"><span class="pnum">Page ${p.page_num}</span><span style="display:flex;gap:4px;align-items:center;"><button type="button" class="c-act-btn ${(p.blocks||[]).some(b=>!b.excluded&&b.kind==='Chapter')?'ch-on':''}" title="Mark/Unmark Page as Chapter Start" onclick="event.stopPropagation();togglePageAsChapter(${p.page_num})">Ch</button><span class="badge ${bClass}">${bLabel}</span></span></div>
+            <div class="pstats">${esc(sub)}</div>
+          </div>
+        </div>
+      `;
+    }).join('');
+    return;
+  }
+
+  // Incremental DOM update: zero thumbnail flicker or 600-node rebuild lag
+  const cards = el.children;
+  for (let i = 0; i < filtered.length && i < cards.length; i++) {
+    const p = filtered[i];
+    const card = cards[i];
+    const shouldSel = p.page_num === currentPageNum;
+    if (card.classList.contains('selected') !== shouldSel) {
+      card.classList.toggle('selected', shouldSel);
+    }
+    const { bClass, bLabel, sub } = _pageBadgeAndSub(p);
+    const badge = card.querySelector('.badge');
+    if (badge && badge.textContent !== bLabel) {
+      badge.className = `badge ${bClass}`;
+      badge.textContent = bLabel;
+    }
+    const pstats = card.querySelector('.pstats');
+    if (pstats && pstats.textContent !== sub) {
+      pstats.textContent = sub;
+    }
+  }
+}
+
+let _lastPageSaveTimer = null;
+function saveBookLastPage(num) {
+  if (!currentBook) return;
+  currentBook.last_page = num;
+  clearTimeout(_lastPageSaveTimer);
+  _lastPageSaveTimer = setTimeout(() => {
+    api(`/api/books/${currentBook.id}/last-page`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ page_num: num }),
+    }).catch(() => {});
+  }, 350);
+}
+
+function selectPage(num) {
+  closeSpellPopover();
+  currentPageNum = num;
+  selectedBlockIdx = null;
+  saveBookLastPage(num);
+  if (spellCheckActive && _bookSpellScanned) {
+    _spellSuggestions = _bookSpellMap[currentPageNum] || [];
+    _spellLastPage = currentPageNum;
+    saveSpellLastPage(currentPageNum);
+  }
+  renderPageList();
+  renderCurrentPage();
+  if (spellCheckActive && !_bookSpellScanned) {
+    runInlineSpellCheck();
+  }
+}
+
+function renderCurrentPage() {
+  const page = getPage();
+  if (!page) return;
+  document.getElementById('pdfTitle').textContent = `PDF · page ${page.page_num}`;
+  const img = document.getElementById('pdfImg');
+  const src = `/api/books/${currentBook.id}/image/${page.page_num}`;
+  if (!img.src.endsWith(src)) {
+    img.onload = () => { applyZoom(); renderPdfOverlays(); };
+    img.src = src;
+  } else {
+    applyZoom();
+    renderPdfOverlays();
+  }
+  renderResult();
+  renderInspector();
+}
+
+function updateZoomButtons() {
+  const bp = document.getElementById('btnFitPage');
+  const bw = document.getElementById('btnFitWidth');
+  if (bp) bp.classList.toggle('zoom-btn-active', pdfZoomMode === 'page');
+  if (bw) bw.classList.toggle('zoom-btn-active', pdfZoomMode === 'width');
+}
+
+function setZoomMode(mode) {
+  pdfZoomMode = mode;
+  updateZoomButtons();
+  applyZoom();
+}
+
+function setZoom(z) {
+  pdfZoomMode = 'manual';
+  zoom = Math.max(0.08, Math.min(3.0, z));
+  updateZoomButtons();
+  applyZoom();
+}
+
+function stepZoom(dir) {
+  const factor = dir > 0 ? 1.18 : (1 / 1.18);
+  setZoom(zoom * factor);
+}
+
+function applyZoom() {
+  const img = document.getElementById('pdfImg');
+  const scroll = document.getElementById('pdfScroll');
+  if (img && img.naturalWidth && img.naturalHeight && scroll) {
+    const availW = Math.max(160, scroll.clientWidth - 28);
+    const availH = Math.max(160, scroll.clientHeight - 28);
+    if (pdfZoomMode === 'page') {
+      zoom = Math.min(availW / img.naturalWidth, availH / img.naturalHeight);
+    } else if (pdfZoomMode === 'width') {
+      zoom = availW / img.naturalWidth;
+    }
+    zoom = Math.max(0.08, Math.min(3.0, zoom));
+    img.style.width = Math.max(80, Math.floor(img.naturalWidth * zoom)) + 'px';
+    img.style.height = 'auto';
+  }
+  const lbl = document.getElementById('zoomLabel');
+  if (lbl) lbl.textContent = Math.round(zoom * 100) + '%';
+  updateZoomButtons();
+}
+window.addEventListener('resize', () => { if (pdfZoomMode !== 'manual') applyZoom(); });
+
+function renderPdfOverlays() {
+  const layer = document.getElementById('bboxLayer');
+  const page = getPage();
+  if (!page || !document.getElementById('chkBlocks').checked) { layer.innerHTML = ''; return; }
+  layer.innerHTML = (page.blocks || []).map((b, i) => {
+    const [x0, y0, x1, y1] = b.bbox || [0, 0, 1000, 1000];
+    const cls = ['bbox'];
+    if (b.kind === 'Heading') cls.push('heading');
+    if (b.excluded) cls.push('excluded');
+    if (selectedBlockIdx === i) cls.push('selected');
+    return `<div class="${cls.join(' ')}" style="left:${x0/10}%;top:${y0/10}%;width:${(x1-x0)/10}%;height:${(y1-y0)/10}%;"
+      onclick="selectBlock(${i})"><span class="bbox-tag">${b.index}</span></div>`;
+  }).join('');
+}
+
+function selectBlock(idx) {
+  selectedBlockIdx = idx;
+  renderPdfOverlays();
+  renderResult();
+  renderInspector();
+}
+
+async function setResultTab(tab) {
+  if (dirtyBlocks) await flushAutoSave();
+  resultTab = tab;
+  document.querySelectorAll('.seg-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  renderResult();
+}
+
+function renderResult() {
+  const page = getPage();
+  const body = document.getElementById('resultBody');
+  if (!page) return;
+  if (page.status === 'reading') {
+    body.innerHTML = `<div style="color:var(--muted);">Reading page ${page.page_num} with Surya Burmese OCR…</div>`;
+    return;
+  }
+  if (page.status === 'error') {
+    body.innerHTML = `<div style="color:var(--danger-fg);"><b>OCR Error:</b> ${esc(page.error)}</div>`;
+    return;
+  }
+  if (page.mode === 'skip') {
+    body.innerHTML = `<div style="color:var(--muted);">This page is skipped and left out of exports.</div>`;
+    return;
+  }
+  if (page.mode === 'picture') {
+    body.innerHTML = `<div style="color:var(--muted);">This page will be exported as a picture.</div>`;
+    return;
+  }
+  if (resultTab === 'html') {
+    body.innerHTML = `<textarea class="raw-html" readonly>${esc(page.raw_html || '')}</textarea>`;
+    return;
+  }
+  const prevScroll = body.scrollTop;
+  let scBarHtml = '';
+  if (spellCheckActive && resultTab === 'read') {
+    const cnt = _spellSuggestions.length;
+    const engBadge = _spellEngine ? `<span style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:999px;padding:1px 7px;font-size:10.5px;font-weight:600;">${esc(_spellEngine || 'SymSpell+OCR')}</span>` : '';
+    let wholeInfo = '';
+    let navBtns = '';
+    if (_bookSpellScanned) {
+      const issuePages = getIssuePages();
+      const totalIssues = issuePages.reduce((acc, p) => acc + ((_bookSpellMap[p] || []).length), 0);
+      const fixedTxt = _spellFixedCount ? ` · ပြင်ပြီး <b>${_spellFixedCount}</b>` : '';
+      const totalBookP = (currentBook && currentBook.pages) ? currentBook.pages.length : 0;
+      const checkedTxt = totalBookP ? ` · စစ်ပြီး <b>${_bookSpellCheckedPages}/${totalBookP}</b>` : '';
+      wholeInfo = issuePages.length
+        ? `<span style="color:#475569;">(စာမျက်နှာ <b>${issuePages.length}</b> ခု · <b>${totalIssues}</b> ခု ကျန်${checkedTxt}${fixedTxt})</span>`
+        : `<span style="color:#15803d;font-weight:600;">(စစ်ပြီး ${_bookSpellCheckedPages}/${totalBookP} ✓${fixedTxt})</span>`;
+      navBtns = `<button class="btn" style="padding:3px 7px;font-size:11px;" onclick="jumpIssuePage(-1)" title="အမှားရှိသော ရှေ့စာမျက်နှာ">◀ Prev Issue</button><button class="btn btn-primary" style="padding:3px 7px;font-size:11px;" onclick="jumpIssuePage(1)" title="အမှားရှိသော နောက်စာမျက်နှာ">Next Issue ▶</button>`;
+    }
+    const msg = _spellLoading
+      ? 'စာလုံးပေါင်း စစ်ဆေးနေပါသည်…'
+      : (cnt ? `ဤစာမျက်နှာ: <b>${cnt}</b> ခု — မျဉ်းတားထားသော စာလုံးကို နှိပ်ပါ` : '<span style="color:#15803d;font-weight:600;">✓ ဤစာမျက်နှာ ရှင်းလင်းသည်</span>');
+    scBarHtml = `<div class="sc-bar">
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${engBadge}<span>${msg}</span>${wholeInfo}</div>
+      <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+        <div class="seg-tabs" style="padding:1px;border-radius:7px;">
+          <button type="button" class="seg-tab ${_spellMode === 'local' ? 'active' : ''}" style="padding:2px 8px;font-size:11px;" onclick="setSpellMode('local')">Local</button>
+          <button type="button" class="seg-tab ${_spellMode === 'ai' ? 'active' : ''}" style="padding:2px 8px;font-size:11px;" onclick="setSpellMode('ai')">✨ AI</button>
+        </div>
+        ${navBtns}
+        <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="runActiveSpellCheck(false, false)">Check Page</button>
+        <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="runActiveSpellCheck(true, false)">Check Book</button>
+        <button class="btn" style="padding:3px 8px;font-size:11px;border-color:#0f766e;color:#0f766e;font-weight:600;" onclick="runActiveSpellCheck(true, true)" title="ပြင်ပြီး/စစ်ပြီးသား စာမျက်နှာများကို ချန်လှပ်ပြီး ကျန်စာမျက်နှာများကို ပြန်စစ်ရန်">Recheck (Skip Fixed)</button>
+        <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="stopInlineSpellCheck()">Exit</button>
+      </div>
+      ${cnt ? `<div style="width:100%;display:flex;flex-wrap:wrap;gap:5px;padding-top:4px;border-top:1px dashed #cbd5e1;">` + _spellSuggestions.map((s, idx) => `<button type="button" class="sc-chip" onclick="focusSpellMark(${idx})"><b>B${(s.block_idx||0)+1}:</b> <span style="text-decoration:line-through;">${esc(s.original)}</span> → <span style="color:#15803d;font-weight:700;">${esc(s.suggested)}</span></button>`).join('') + `</div>` : ''}
+    </div>`;
+  }
+  if (resultTab === 'edit') {
+    body.innerHTML = (page.blocks || []).map((b, i) => `
+      <div style="margin-bottom:10px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:3px;">
+          <span>Block ${b.index} · ${b.kind}${b.excluded ? ' (left out)' : ''}</span>
+          <span style="display:flex;gap:4px;">
+            <button type="button" class="fmt-btn" style="padding:1px 6px;font-size:11px;" onclick="wrapEditSelection(${i}, 'b')"><b>B</b></button>
+            <button type="button" class="fmt-btn" style="padding:1px 6px;font-size:11px;" onclick="wrapEditSelection(${i}, 'i')"><i>I</i></button>
+          </span>
+        </div>
+        <textarea id="editArea_${i}" class="edit-area" onkeydown="onEditAreaKeydown(event, ${i})" oninput="onBlockTextInput(${i}, this.value)" onblur="flushAutoSave()">${esc(b.text)}</textarea>
+      </div>
+    `).join('') || '<div style="color:var(--muted);">No text blocks yet.</div>';
+    body.scrollTop = prevScroll;
+    return;
+  }
+  body.innerHTML = scBarHtml + ((page.blocks || []).map((b, i) => {
+    const cls = ['res-block'];
+    if (selectedBlockIdx === i) cls.push('selected');
+    if (b.excluded) cls.push('excluded');
+    if (spellCheckActive && !b.excluded && _spellSuggestions.some(s => s.block_idx === i && s.page_num === currentPageNum)) cls.push('has-sc');
+    const hasTable = (b.html || '').toLowerCase().includes('<table');
+    const alignStyle = b.align === 'center' ? 'text-align:center;' : '';
+    let extraStyle = alignStyle;
+    let extraCls = '';
+    if (b.kind === 'Chapter') { extraCls = 'res-heading'; extraStyle += 'font-size:16px;font-weight:700;'; }
+    else if (b.kind === 'Heading') { extraCls = 'res-heading'; extraStyle += 'font-size:14.5px;font-weight:700;'; }
+    else if (b.kind === 'Section') { extraCls = 'res-heading'; extraStyle += 'font-size:13.5px;font-weight:700;color:#334155;'; }
+    else if (b.kind === 'Bold text') { extraStyle += 'font-weight:700;'; }
+    else if (b.kind === 'Italic text') { extraStyle += 'font-style:italic;'; }
+    let renderedTextHtml = esc(b.text).replace(/\n/g, '<br/>');
+    if (spellCheckActive && !b.excluded && !hasTable) {
+      renderedTextHtml = renderTextWithSpellMarks(b.text, i);
+    }
+    const content = hasTable
+      ? b.html
+      : `<div class="${extraCls}" style="${extraStyle}">${renderedTextHtml}</div>`;
+    return `<div class="${cls.join(' ')}" onclick="selectBlock(${i})">
+      <div class="res-num">${b.index}</div>
+      <div class="res-content">${content}</div>
+    </div>`;
+  }).join('') || '<div style="color:var(--muted);">Waiting for OCR…</div>');
+  body.scrollTop = prevScroll;
+}
+
+function renderInspector() {
+  const page = getPage();
+  if (!page) return;
+  document.getElementById('inspPageTitle').textContent = `Page ${page.page_num}`;
+  const b = document.getElementById('inspBadge');
+  b.className = 'badge ' + (page.status === 'done' ? 'b-done' : page.status === 'reading' ? 'b-reading' : 'b-wait');
+  b.textContent = page.status === 'done' ? 'Done' : page.status === 'reading' ? 'Reading…' : 'Not read';
+
+  document.querySelectorAll('.mode-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.mode === page.mode));
+
+  const blkBox = document.getElementById('blockInspector');
+  const blk = selectedBlockIdx !== null ? (page.blocks || [])[selectedBlockIdx] : null;
+  if (blk) {
+    blkBox.style.display = 'block';
+    document.getElementById('blkTitle').textContent = `Block ${blk.index}`;
+    document.getElementById('blkPreview').textContent = blk.text || '(empty)';
+    document.getElementById('blkKind').value = blk.kind;
+    document.getElementById('btnToggleExcl').textContent = blk.excluded ? 'Put back on this page' : 'Leave out of this page';
+    const simBtn = document.getElementById('btnSimilarHeading');
+    if (simBtn) {
+      const sig = _headingSignature(blk.text);
+      const cnt = ['Chapter','Heading','Section','Bold text','Paragraph'].includes(blk.kind) ? _countSimilarHeadings(sig) : 0;
+      if (cnt > 1) {
+        simBtn.style.display = 'flex';
+        simBtn.innerHTML = `All ${cnt} like this → ${esc(blk.kind)}`;
+      } else {
+        simBtn.style.display = 'none';
+      }
+    }
+  } else {
+    blkBox.style.display = 'none';
+  }
+
+  const gList = document.getElementById('globalExclList');
+  const pats = currentBook.left_out_patterns || [];
+  gList.innerHTML = pats.length
+    ? pats.map(p => `<div class="excl-chip"><span>${esc(p)}</span><button onclick="unexcludePattern('${escAttr(p)}')">×</button></div>`).join('')
+    : 'Nothing yet. Use "Remove from all pages" on a running header or page number.';
+}
+
+async function saveBlocks() {
+  const page = getPage();
+  currentBook = await api(`/api/books/${currentBook.id}/pages/${page.page_num}/update`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ blocks: page.blocks })
+  });
+  renderAll();
+}
+
+function rebuildTableHtmlFromText(blk) {
+  const lines = (blk.text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (!lines.length) return;
+  const rows = lines.map(line => {
+    if (line.includes('\t')) return line.split('\t').map(c => c.trim());
+    const m = line.match(/^([၀-၉0-9]+[။\.\)])\s*(.+?)\s+([၀-၉0-9]{1,4})$/);
+    if (m) return [m[1].trim(), m[2].trim(), m[3].trim()];
+    const m2 = line.match(/^([၀-၉0-9]+[။\.\)])\s*(.+)$/);
+    if (m2) return [m2[1].trim(), m2[2].trim(), ''];
+    return ['', line, ''];
+  });
+  const hasHeader = rows[0] && rows[0].join(' ').includes('စဉ်') && rows[0].join(' ').includes('စာမျက်နှာ');
+  let thead = '';
+  let bodyRows = rows;
+  if (hasHeader) {
+    thead = `<thead><tr><th style="width:56px;">${esc(rows[0][0] || 'စဉ်')}</th><th>${esc(rows[0][1] || 'အကြောင်းအရာ')}</th><th style="width:84px;text-align:right;">${esc(rows[0][2] || 'စာမျက်နှာ')}</th></tr></thead>`;
+    bodyRows = rows.slice(1);
+  }
+  const isTwoCol = bodyRows.length && bodyRows.every(r => r.length === 2);
+  if (isTwoCol) {
+    const h2 = (rows[0] && rows[0].length === 2 && rows[0][1].includes('စာမျက်နှာ'))
+      ? `<thead><tr><th>${esc(rows[0][0])}</th><th style="width:84px;text-align:right;">${esc(rows[0][1])}</th></tr></thead>` : '';
+    const b2 = (h2 ? rows.slice(1) : rows).map(r => `<tr><td>${esc(r[0] || '')}</td><td style="text-align:right;white-space:nowrap;vertical-align:top;">${esc(r[1] || '')}</td></tr>`).join('');
+    blk.html = `<table class="toc-table">${h2}<tbody>${b2}</tbody></table>`;
+    return;
+  }
+  const tbody = bodyRows.map(r => {
+    const c0 = r[0] || '', c1 = r[1] || '', c2 = r[2] || '';
+    return `<tr><td style="white-space:nowrap;vertical-align:top;">${esc(c0)}</td><td>${esc(c1)}</td><td style="text-align:right;white-space:nowrap;vertical-align:top;">${esc(c2)}</td></tr>`;
+  }).join('');
+  blk.html = `<table class="toc-table">${thead}<tbody>${tbody}</tbody></table>`;
+}
+
+function setSaveBadge(txt, isSaving = false) {
+  const el = document.getElementById('saveState');
+  if (!el) return;
+  el.style.color = isSaving ? '#656d76' : '#116329';
+  el.textContent = txt;
+}
+
+function onBlockTextInput(i, newText) {
+  const page = getPage();
+  if (!page || !page.blocks[i]) return;
+  const blk = page.blocks[i];
+  blk.text = newText;
+  if (blk.kind === 'Table' || (blk.html || '').toLowerCase().includes('<table')) {
+    rebuildTableHtmlFromText(blk);
+  }
+  dirtyBlocks = true;
+  setSaveBadge('Saving…', true);
+  if (autoSaveTimer) clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(() => flushAutoSave(), 500);
+}
+
+async function flushAutoSave() {
+  if (!dirtyBlocks || !currentBook) return;
+  if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null; }
+  dirtyBlocks = false;
+  const page = getPage();
+  if (!page) return;
+  try {
+    currentBook = await api(`/api/books/${currentBook.id}/pages/${page.page_num}/update`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ blocks: page.blocks })
+    });
+    setSaveBadge('✓ Auto-saved');
+    renderPageList();
+  } catch (e) {
+    setSaveBadge('Save failed', true);
+  }
+}
+
+async function updateSelectedBlockKind(kind) {
+  const page = getPage();
+  if (selectedBlockIdx === null) return;
+  pushUndoSnapshot();
+  page.blocks[selectedBlockIdx].kind = kind;
+  await saveBlocks();
+}
+
+function toMyanmarDigits(n) {
+  return String(n).replace(/[0-9]/g, d => '၀၁၂၃၄၅၆၇၈၉'[Number(d)]);
+}
+function fromMyanmarDigits(s) {
+  return Number(String(s).replace(/[၀-၉]/g, ch => String('၀၁၂၃၄၅၆၇၈၉'.indexOf(ch))));
+}
+
+function _parseSingleTocBlock(rawText) {
+  const flat = String(rawText || '').replace(/\s+/g, ' ').trim();
+  if (!flat) return null;
+  // 3-column: "၄၀၆ အထ ပုဂ္ဂါဒိ ... .... ၁၄၄"
+  const m = flat.match(/^([၀-၉0-9]{1,4}[။\.\)]?)\s+(.+?)\s+([,\.\s]*[၀-၉0-9]{1,4})[။\.]?$/);
+  if (m) {
+    const num = m[1].trim();
+    const title = m[2].replace(/[\.\s…·_,\-]+$/g, '').trim();
+    const pg = m[3].replace(/[,\.\s]/g, '').trim();
+    if (title) return [num, title, pg];
+  }
+  return null;
+}
+
+function _parseTwoColTocLine(rawLine) {
+  const line = String(rawLine || '').replace(/\s+/g, ' ').trim();
+  if (!line) return null;
+  // Matches: "ပရိကမ္မနှစ်မျိုး .... .... ၂၀၇" or "အဇ္ဇတနီဝိဘတ် .... .... ,၂၂၃"
+  const m = line.match(/^(.+?)[\.\s…·_,\-]+([၀-၉0-9]{1,4})[။\.\s]*$/);
+  if (!m) return null;
+  const title = m[1].replace(/[\.\s…·_,\-]+$/g, '').trim();
+  const pg = m[2].trim();
+  if (!title || title.length < 2) return null;
+  return [title, pg];
+}
+
+function _isTocHeaderBlock(rawText) {
+  const t = String(rawText || '').replace(/\s+/g, ' ').trim();
+  return t.length <= 45 && (t.includes('အကြောင်းအရာ') || t.includes('စာမျက်နှာ') || t.includes('မာတိကာ'));
+}
+
+async function formatSelectedAsToc() {
+  const page = getPage();
+  if (!page || selectedBlockIdx === null) return;
+  let targetIdx = selectedBlockIdx;
+  let blk = page.blocks[targetIdx];
+  let headerBlockIdx = -1;
+
+  // If user clicked a TOC header block (e.g. "အကြောင်းအရာ စာမျက်နှာ") right above the TOC block, target the next block
+  if (_isTocHeaderBlock(blk.text) && targetIdx + 1 < page.blocks.length && !page.blocks[targetIdx + 1].excluded) {
+    headerBlockIdx = targetIdx;
+    targetIdx = targetIdx + 1;
+    blk = page.blocks[targetIdx];
+  } else if (targetIdx > 0 && !page.blocks[targetIdx - 1].excluded && _isTocHeaderBlock(page.blocks[targetIdx - 1].text) && (page.blocks[targetIdx - 1].text || '').includes('စာမျက်နှာ')) {
+    headerBlockIdx = targetIdx - 1;
+  }
+
+  const rawLines = (blk.text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const flat = (blk.text || '').replace(/\s+/g, ' ').trim();
+
+  // Case 1: Single-row 3-col TOC blocks across contiguous blocks
+  if (rawLines.length <= 1) {
+    const single = _parseSingleTocBlock(flat);
+    if (single) {
+      pushUndoSnapshot();
+      let startIdx = targetIdx;
+      let endIdx = targetIdx;
+      while (startIdx > 0 && !page.blocks[startIdx - 1].excluded && _parseSingleTocBlock(page.blocks[startIdx - 1].text)) startIdx--;
+      while (endIdx + 1 < page.blocks.length && !page.blocks[endIdx + 1].excluded && _parseSingleTocBlock(page.blocks[endIdx + 1].text)) endIdx++;
+      const rows = [];
+      for (let idx = startIdx; idx <= endIdx; idx++) {
+        const r = _parseSingleTocBlock(page.blocks[idx].text);
+        if (r) rows.push(r);
+      }
+      const tbody = rows.map(r => `<tr><td style="white-space:nowrap;vertical-align:top;">${esc(r[0])}</td><td>${esc(r[1])}</td><td style="text-align:right;white-space:nowrap;vertical-align:top;">${esc(r[2])}</td></tr>`).join('');
+      const target = page.blocks[startIdx];
+      target.kind = 'Table';
+      target.html = `<table class="toc-table"><tbody>${tbody}</tbody></table>`;
+      target.text = rows.map(r => r.join('\t')).join('\n');
+      if (endIdx > startIdx) {
+        page.blocks.splice(startIdx + 1, endIdx - startIdx);
+        page.blocks.forEach((b, i) => { b.index = i + 1; });
+      }
+      selectedBlockIdx = startIdx;
+      await saveBlocks();
+      return;
+    }
+  }
+
+  // Case 2: Multi-line 2-column TOC inside a single block (e.g. "ပရိကမ္မနှစ်မျိုး .... .... ၂၀၇")
+  const twoColRows = [];
+  const threeColLineRows = [];
+  for (const ln of rawLines) {
+    const r3 = _parseSingleTocBlock(ln);
+    if (r3) threeColLineRows.push(r3);
+    const r2 = _parseTwoColTocLine(ln);
+    if (r2) twoColRows.push(r2);
+  }
+
+  if (threeColLineRows.length >= 2 && threeColLineRows.length >= twoColRows.length) {
+    pushUndoSnapshot();
+    let thead = '';
+    if (headerBlockIdx >= 0) {
+      const htxt = (page.blocks[headerBlockIdx].text || '').trim();
+      if (htxt.includes('စဉ်') && htxt.includes('စာမျက်နှာ')) {
+        thead = '<thead><tr><th style="width:56px;">စဉ်</th><th>အကြောင်းအရာ</th><th style="width:84px;text-align:right;">စာမျက်နှာ</th></tr></thead>';
+      }
+    }
+    const tbody = threeColLineRows.map(r => `<tr><td style="white-space:nowrap;vertical-align:top;">${esc(r[0])}</td><td>${esc(r[1])}</td><td style="text-align:right;white-space:nowrap;vertical-align:top;">${esc(r[2])}</td></tr>`).join('');
+    blk.kind = 'Table';
+    blk.html = `<table class="toc-table">${thead}<tbody>${tbody}</tbody></table>`;
+    blk.text = threeColLineRows.map(r => r.join('\t')).join('\n');
+    if (headerBlockIdx >= 0 && headerBlockIdx < targetIdx) {
+      page.blocks.splice(headerBlockIdx, 1);
+      page.blocks.forEach((b, i) => { b.index = i + 1; });
+      selectedBlockIdx = targetIdx - 1;
+    } else {
+      selectedBlockIdx = targetIdx;
+    }
+    await saveBlocks();
+    return;
+  }
+
+  if (twoColRows.length >= 2) {
+    pushUndoSnapshot();
+    let thead = '';
+    if (headerBlockIdx >= 0) {
+      const htxt = (page.blocks[headerBlockIdx].text || '').trim();
+      const leftH = htxt.replace('စာမျက်နှာ', '').trim() || 'အကြောင်းအရာ';
+      thead = `<thead><tr><th>${esc(leftH)}</th><th style="width:84px;text-align:right;">စာမျက်နှာ</th></tr></thead>`;
+    }
+    const tbody = twoColRows.map(r => `<tr><td>${esc(r[0])}</td><td style="text-align:right;white-space:nowrap;vertical-align:top;">${esc(r[1])}</td></tr>`).join('');
+    blk.kind = 'Table';
+    blk.html = `<table class="toc-table">${thead}<tbody>${tbody}</tbody></table>`;
+    blk.text = (headerBlockIdx >= 0 ? 'အကြောင်းအရာ\tစာမျက်နှာ\n' : '') + twoColRows.map(r => r.join('\t')).join('\n');
+    if (headerBlockIdx >= 0 && headerBlockIdx < targetIdx) {
+      page.blocks.splice(headerBlockIdx, 1);
+      page.blocks.forEach((b, i) => { b.index = i + 1; });
+      selectedBlockIdx = targetIdx - 1;
+    } else {
+      selectedBlockIdx = targetIdx;
+    }
+    await saveBlocks();
+    return;
+  }
+
+  // Case 3: Flattened multi-row 3-column TOC inside a single block
+  let rows = [];
+  let firstIdx = -1;
+  const reA = /([၀-၉0-9]{1,4}[။\.\)])\s+(.+?)\s+([၀-၉0-9]{1,4})(?=\s+[၀-၉0-9]{1,4}[။\.\)]\s|\s*$)/g;
+  let m;
+  while ((m = reA.exec(flat)) !== null) {
+    if (firstIdx < 0) firstIdx = m.index;
+    rows.push([m[1].trim(), m[2].replace(/[\.\s…·_\-]+$/g, '').trim(), m[3].trim()]);
+  }
+
+  if (rows.length < 2) {
+    rows = [];
+    let body = flat;
+    let prefixLen = 0;
+    const hdrMatch = flat.match(/^(.*?စာမျက်နှာ)\s+/);
+    if (hdrMatch) {
+      prefixLen = hdrMatch[1].length;
+      body = flat.slice(hdrMatch[0].length);
+    }
+    firstIdx = prefixLen;
+    let startNum = 1;
+    const leadNum = body.match(/^([၀-၉0-9]+)[။\.\)]\s*/);
+    if (leadNum) {
+      startNum = fromMyanmarDigits(leadNum[1]) || 1;
+      body = body.slice(leadNum[0].length);
+    }
+    const chunks = body.split(/(?<=[၀-၉0-9])[။](?:\s+|$)/).map(s => s.trim()).filter(Boolean);
+    if (chunks.length >= 2) {
+      let curNum = startNum;
+      let pendingNum = null;
+      chunks.forEach(ch => {
+        if (/^[၀-၉0-9]{1,3}$/.test(ch)) {
+          pendingNum = ch + '။';
+          const parsed = fromMyanmarDigits(ch);
+          if (parsed > 0) curNum = parsed;
+          return;
+        }
+        const numStr = pendingNum || (toMyanmarDigits(curNum) + '။');
+        pendingNum = null;
+        curNum += 1;
+        const pm = ch.match(/^(.+?)\s+([၀-၉0-9]{1,4})$/);
+        if (pm) rows.push([numStr, pm[1].replace(/[\.\s…·_\-]+$/g, '').trim(), pm[2].trim()]);
+        else rows.push([numStr, ch, '']);
+      });
+    }
+  }
+
+  if (rows.length < 1) { alert('No TOC rows detected in this block.'); return; }
+  pushUndoSnapshot();
+  const prefix = flat.slice(0, Math.max(0, firstIdx)).trim();
+  let thead = '';
+  if (prefix.includes('စဉ်') && prefix.includes('စာမျက်နှာ')) {
+    const mid = prefix.replace('စဉ်', '').replace('စာမျက်နှာ', '').trim() || 'အကြောင်းအရာ';
+    thead = `<thead><tr><th style="width:56px;">စဉ်</th><th>${esc(mid)}</th><th style="width:84px;text-align:right;">စာမျက်နှာ</th></tr></thead>`;
+  }
+  const tbody = rows.map(r => `<tr><td style="white-space:nowrap;vertical-align:top;">${esc(r[0])}</td><td>${esc(r[1])}</td><td style="text-align:right;white-space:nowrap;vertical-align:top;">${esc(r[2])}</td></tr>`).join('');
+  blk.kind = 'Table';
+  blk.html = `<table class="toc-table">${thead}<tbody>${tbody}</tbody></table>`;
+  blk.text = rows.map(r => r.join('\t')).join('\n');
+  await saveBlocks();
+}
+
+async function toggleSelectedBlockExcluded() {
+  const page = getPage();
+  if (selectedBlockIdx === null) return;
+  page.blocks[selectedBlockIdx].excluded = !page.blocks[selectedBlockIdx].excluded;
+  await saveBlocks();
+}
+
+async function removeBlockFromAllPages() {
+  const page = getPage();
+  if (selectedBlockIdx === null) return;
+  const pat = (page.blocks[selectedBlockIdx].text || '').trim();
+  if (!pat) return;
+  currentBook = await api(`/api/books/${currentBook.id}/exclude`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pattern: pat })
+  });
+  renderAll();
+}
+
+async function unexcludePattern(pat) {
+  currentBook = await api(`/api/books/${currentBook.id}/unexclude`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pattern: pat })
+  });
+  renderAll();
+}
+
+async function setPageMode(mode) {
+  const page = getPage();
+  currentBook = await api(`/api/books/${currentBook.id}/pages/${page.page_num}/update`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode })
+  });
+  renderAll();
+}
+
+async function readPageAgain() {
+  const page = getPage();
+  if (!page) return;
+  if (page.edited && !confirm(`Page ${page.page_num} တွင် ကိုယ်တိုင်ပြင်ဆင်ထားသော စာသားများ ရှိပါသည်။ OCR ပြန်ဖတ်ပါက ပြင်ထားသည်များ ပျက်သွားပါမည်။ ဆက်လုပ်မည်လား?`)) {
+    return;
+  }
+  currentBook = await api(`/api/books/${currentBook.id}/pages/${page.page_num}/read_again`, { method: 'POST' });
+  renderAll();
+}
+
+async function verifyAndNextPage() {
+  if (!currentBook) return;
+  const page = getPage();
+  if (!page) return;
+  try {
+    await api(`/api/books/${currentBook.id}/pages/${page.page_num}/update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ verified: true }),
+    });
+    page.verified = true;
+    page.needs_check = false;
+    _lastListKey = '';
+    if (currentPageNum < (currentBook.pages || []).length) {
+      selectPage(currentPageNum + 1);
+      showToast(`✓ Page ${page.page_num} Verified → Page ${currentPageNum}`);
+    } else {
+      renderAll();
+      showToast(`✓ Page ${page.page_num} Verified (Last Page)`);
+    }
+  } catch (err) {
+    showToast('Verify Error: ' + (err.message || err));
+  }
+}
+
+async function undoPageEdits() {
+  const page = getPage();
+  currentBook = await api(`/api/books/${currentBook.id}/pages/${page.page_num}/update`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ undo: true })
+  });
+  renderAll();
+}
+
+let _lastPageSubFilter = 'all';
+function setSidebarMode(mode) {
+  const isContents = mode === 'contents';
+  const tPages = document.getElementById('tabSidebarPages');
+  const tCont = document.getElementById('tabSidebarContents');
+  const pills = document.getElementById('pageFilterPills');
+  if (tPages) tPages.classList.toggle('active', !isContents);
+  if (tCont) tCont.classList.toggle('active', isContents);
+  if (pills) pills.style.display = isContents ? 'none' : 'flex';
+  if (isContents) {
+    if (pageFilter !== 'contents') _lastPageSubFilter = pageFilter;
+    pageFilter = 'contents';
+  } else {
+    pageFilter = _lastPageSubFilter || 'all';
+    document.querySelectorAll('.pill').forEach(p => p.classList.toggle('active', p.dataset.filter === pageFilter));
+  }
+  renderPageList();
+}
+function setFilter(f) {
+  pageFilter = f;
+  if (f !== 'contents') _lastPageSubFilter = f;
+  const isContents = f === 'contents';
+  const tPages = document.getElementById('tabSidebarPages');
+  const tCont = document.getElementById('tabSidebarContents');
+  const pills = document.getElementById('pageFilterPills');
+  if (tPages) tPages.classList.toggle('active', !isContents);
+  if (tCont) tCont.classList.toggle('active', isContents);
+  if (pills) pills.style.display = isContents ? 'none' : 'flex';
+  document.querySelectorAll('.pill').forEach(p => p.classList.toggle('active', p.dataset.filter === f));
+  renderPageList();
+}
+
+function exportBook(fmt) {
+  document.getElementById('exportMenu').classList.remove('open');
+  window.location.href = `/api/books/${currentBook.id}/export/${fmt}`;
+}
+
+async function uploadFile(file) {
+  const dz = document.getElementById('dropZone');
+  dz.innerHTML = `<h3>Loading ${esc(file.name)}…</h3><p style="color:var(--muted);">Rendering PDF pages &amp; thumbnails…</p>`;
+  const buf = await file.arrayBuffer();
+  const book = await api(`/api/books/upload?filename=${encodeURIComponent(file.name)}`, {
+    method: 'POST', body: buf
+  });
+  currentBook = book;
+  currentPageNum = 1;
+  selectedBlockIdx = null;
+  showWorkspace(true);
+  renderAll();
+  startPolling();
+}
+
+function esc(s) { return String(s || '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
+function escAttr(s) { return String(s || '').replace(/'/g, "\\'"); }
+
+// Event listeners
+document.getElementById('btnBooks').onclick = () => showWorkspace(false);
+document.getElementById('btnPause').onclick = async () => {
+  if (!currentBook) return;
+  const act = currentBook.paused ? 'resume' : 'pause';
+  currentBook = await api(`/api/books/${currentBook.id}/${act}`, { method: 'POST' });
+  renderHeader();
+};
+document.getElementById('btnExport').onclick = () => document.getElementById('exportMenu').classList.toggle('open');
+document.getElementById('fileInput').onchange = e => { if (e.target.files[0]) uploadFile(e.target.files[0]); };
+
+const dz = document.getElementById('dropZone');
+dz.ondragover = e => { e.preventDefault(); };
+dz.ondrop = e => { e.preventDefault(); if (e.dataTransfer.files[0]) uploadFile(e.dataTransfer.files[0]); };
+
+// Keyboard shortcuts matching pdflah
+function jumpNextSpellMark() {
+  if (!currentBook) return;
+  if (!spellCheckActive) { startInlineSpellCheck(); return; }
+  if (_spellSuggestions.length) {
+    const nextIdx = (_activePopoverIdx !== null && _activePopoverIdx + 1 < _spellSuggestions.length) ? (_activePopoverIdx + 1) : 0;
+    focusSpellMark(nextIdx);
+    return;
+  }
+  if (_bookSpellScanned) {
+    jumpIssuePage(1);
+    setTimeout(() => { if (_spellSuggestions.length) focusSpellMark(0); }, 120);
+  } else {
+    showToast('✓ ဤစာမျက်နှာတွင် စာလုံးပေါင်း အမှားမရှိပါ');
+  }
+}
+
+document.addEventListener('keydown', e => {
+  if (!currentBook || _isAnyModalOpen() || ['TEXTAREA', 'INPUT', 'SELECT'].includes(document.activeElement.tagName)) return;
+  if (_activePopoverIdx !== null) {
+    if (e.key === 'Enter') { e.preventDefault(); acceptSpellSuggestion(_activePopoverIdx); return; }
+    if ((e.key === 'i' || e.key === 'I') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); ignoreSpellSuggestion(_activePopoverIdx); return; }
+    if (e.key === 'Escape') { e.preventDefault(); closeSpellPopover(); return; }
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redoAction() : undoAction(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redoAction(); }
+  else if (e.altKey && e.key === 'ArrowUp' && selectedBlockIdx !== null) { e.preventDefault(); moveSelectedBlock(-1); }
+  else if (e.altKey && e.key === 'ArrowDown' && selectedBlockIdx !== null) { e.preventDefault(); moveSelectedBlock(1); }
+  else if (e.key === 'ArrowDown' && !e.altKey && currentPageNum < currentBook.pages.length) { e.preventDefault(); selectPage(currentPageNum + 1); }
+  else if (e.key === 'ArrowUp' && !e.altKey && currentPageNum > 1) { e.preventDefault(); selectPage(currentPageNum - 1); }
+  else if (e.key === 'Delete' && selectedBlockIdx !== null) { e.preventDefault(); toggleSelectedBlockExcluded(); }
+  else if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); readPageAgain(); }
+  else if ((e.key === 'v' || e.key === 'V') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); verifyAndNextPage(); }
+  else if ((e.key === 'n' || e.key === 'N') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); jumpNextSpellMark(); }
+});
+document.getElementById('pdfScroll').addEventListener('wheel', e => {
+  if (e.ctrlKey) { e.preventDefault(); stepZoom(e.deltaY < 0 ? 1 : -1); }
+}, { passive: false });
+
+checkHealth();
+setInterval(checkHealth, 5000);
+loadBooksList();
+
+// ===== v3 Features: Undo/Redo, Block Reorder, Split, B/I, Contents Sidebar =====
+let undoStack = [];
+let redoStack = [];
+let _editUndoArmed = false;
+
+function showToast(msg, ms = 2600) {
+  const el = document.getElementById('toastBar');
+  if (!el) return;
+  el.textContent = msg;
+  el.style.display = 'block';
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { el.style.display = 'none'; }, ms);
+}
+
+function pushUndoSnapshot() {
+  const page = getPage();
+  if (!page) return;
+  undoStack.push({
+    page_num: page.page_num,
+    selectedBlockIdx,
+    blocks: JSON.parse(JSON.stringify(page.blocks || []))
+  });
+  if (undoStack.length > 40) undoStack.shift();
+  redoStack = [];
+}
+
+async function undoAction() {
+  if (!undoStack.length || !currentBook) { showToast('Nothing to undo'); return; }
+  const snap = undoStack.pop();
+  const page = (currentBook.pages || []).find(p => p.page_num === snap.page_num);
+  if (!page) return;
+  redoStack.push({
+    page_num: page.page_num,
+    selectedBlockIdx,
+    blocks: JSON.parse(JSON.stringify(page.blocks || []))
+  });
+  page.blocks = snap.blocks;
+  currentPageNum = snap.page_num;
+  selectedBlockIdx = snap.selectedBlockIdx;
+  await saveBlocks();
+  showToast('Undone (Ctrl+Shift+Z to redo)');
+}
+
+async function redoAction() {
+  if (!redoStack.length || !currentBook) { showToast('Nothing to redo'); return; }
+  const snap = redoStack.pop();
+  const page = (currentBook.pages || []).find(p => p.page_num === snap.page_num);
+  if (!page) return;
+  undoStack.push({
+    page_num: page.page_num,
+    selectedBlockIdx,
+    blocks: JSON.parse(JSON.stringify(page.blocks || []))
+  });
+  page.blocks = snap.blocks;
+  currentPageNum = snap.page_num;
+  selectedBlockIdx = snap.selectedBlockIdx;
+  await saveBlocks();
+  showToast('Redone');
+}
+
+function _headingSignature(text) {
+  let t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!t) return '';
+  let sig = t.replace(/[0-9၀-၉]+/g, '#');
+  const m = sig.match(/^([^—\-:]{2,30}?#[^—\-:]{0,10})\s*[—\-:]/);
+  return m ? m[1].trim() : sig;
+}
+
+function _countSimilarHeadings(sig) {
+  if (!sig || !currentBook) return 0;
+  let n = 0;
+  for (const p of (currentBook.pages || [])) {
+    for (const b of (p.blocks || [])) {
+      if (!b.excluded && _headingSignature(b.text) === sig) n++;
+    }
+  }
+  return n;
+}
+
+async function moveSelectedBlock(delta) {
+  const page = getPage();
+  if (!page || selectedBlockIdx === null) return;
+  const target = selectedBlockIdx + delta;
+  if (target < 0 || target >= page.blocks.length) return;
+  pushUndoSnapshot();
+  const arr = page.blocks;
+  [arr[selectedBlockIdx], arr[target]] = [arr[target], arr[selectedBlockIdx]];
+  arr.forEach((b, idx) => { b.index = idx + 1; });
+  selectedBlockIdx = target;
+  await saveBlocks();
+}
+
+async function toggleSelectedBoldItalic(kindName) {
+  const page = getPage();
+  if (!page || selectedBlockIdx === null) return;
+  pushUndoSnapshot();
+  const blk = page.blocks[selectedBlockIdx];
+  blk.kind = (blk.kind === kindName) ? 'Paragraph' : kindName;
+  await saveBlocks();
+}
+
+async function splitSelectedBlockAtLines() {
+  const page = getPage();
+  if (!page || selectedBlockIdx === null) return;
+  const blk = page.blocks[selectedBlockIdx];
+  const lines = String(blk.text || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  if (lines.length < 2) { showToast('စာကြောင်း ၂ ကြောင်းနှင့်အထက် ရှိမှ ခွဲနိုင်ပါမည်'); return; }
+  pushUndoSnapshot();
+  const clones = lines.map((ln, idx) => ({
+    index: selectedBlockIdx + idx + 1,
+    kind: blk.kind || 'Paragraph',
+    align: blk.align || 'left',
+    bbox: blk.bbox ? [...blk.bbox] : [0, 0, 1000, 1000],
+    text: ln,
+    html: `<p>${esc(ln)}</p>`,
+    excluded: !!blk.excluded
+  }));
+  page.blocks.splice(selectedBlockIdx, 1, ...clones);
+  page.blocks.forEach((b, idx) => { b.index = idx + 1; });
+  await saveBlocks();
+  showToast(`Split into ${lines.length} blocks`);
+}
+
+function wrapEditSelection(i, tag) {
+  const ta = document.getElementById(`editArea_${i}`);
+  const page = getPage();
+  if (!ta || !page || !page.blocks[i]) return;
+  const s = ta.selectionStart, e = ta.selectionEnd;
+  if (s === e) return;
+  if (!_editUndoArmed) { pushUndoSnapshot(); _editUndoArmed = true; }
+  const val = ta.value;
+  const sel = val.slice(s, e);
+  const wrapped = `<${tag}>${sel}</${tag}>`;
+  const blk = page.blocks[i];
+  const newHtmlBase = (blk.html && !blk.html.toLowerCase().includes('<table')) ? blk.html : esc(val);
+  blk.html = newHtmlBase.replace(esc(sel), wrapped);
+  dirtyBlocks = true;
+  setSaveBadge('Saving…', true);
+  if (autoSaveTimer) clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(() => flushAutoSave(), 500);
+  showToast(tag === 'b' ? 'Bold applied to selection' : 'Italic applied to selection');
+}
+
+function onEditAreaKeydown(e, i) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+    e.preventDefault(); wrapEditSelection(i, 'b');
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
+    e.preventDefault(); wrapEditSelection(i, 'i');
+  }
+}
+
+async function applySimilarHeadingKind() {
+  const page = getPage();
+  if (!page || selectedBlockIdx === null || !currentBook) return;
+  const blk = page.blocks[selectedBlockIdx];
+  const sig = _headingSignature(blk.text);
+  if (!sig) return;
+  pushUndoSnapshot();
+  const res = await api(`/api/books/${currentBook.id}/apply-similar-heading`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ signature: sig, kind: blk.kind })
+  });
+  currentBook = await api(`/api/books/${currentBook.id}`);
+  renderAll();
+  showToast(`Updated ${res.updated || 0} similar headings to ${blk.kind}`);
+}
+
+function jumpToContentBlock(pnum, blockIdx) {
+  selectPage(pnum);
+  selectedBlockIdx = blockIdx;
+  renderAll();
+}
+
+
+async function setHeadingKindFromContents(pnum, blockIdx, newKind) {
+  if (!currentBook) return;
+  const page = (currentBook.pages || []).find(p => p.page_num === pnum);
+  if (!page || !page.blocks || !page.blocks[blockIdx]) return;
+  const blk = page.blocks[blockIdx];
+  blk.kind = (blk.kind === newKind && newKind !== 'Paragraph') ? 'Heading' : newKind;
+  currentBook = await api(`/api/books/${currentBook.id}/pages/${pnum}/update`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ blocks: page.blocks })
+  });
+  _lastListKey = '';
+  renderAll();
+  showToast(`Page ${pnum}: set to ${blk.kind}`);
+}
+
+async function runAutoClassifyHeadings() {
+  if (!currentBook) return;
+  const st = document.getElementById('smartToolStatus');
+  if (st) st.textContent = 'Classifying Chapters & Sections…';
+  const res = await api(`/api/books/${currentBook.id}/auto-classify-headings`, { method: 'POST' });
+  currentBook = await api(`/api/books/${currentBook.id}`);
+  _lastListKey = '';
+  renderAll();
+  const s = res.stats || {};
+  const msg = `Chapters: ${s.chapters||0}, Headings: ${s.headings||0}, Sections: ${s.sections||0}, Cleaned: ${s.cleaned||0}`;
+  if (st) st.textContent = msg;
+  showToast(msg, 3500);
+}
+
+async function runCleanFalseHeadings() {
+  if (!currentBook) return;
+  const res = await api(`/api/books/${currentBook.id}/clean-false-headings`, { method: 'POST' });
+  currentBook = await api(`/api/books/${currentBook.id}`);
+  _lastListKey = '';
+  renderAll();
+  showToast(`Converted ${res.cleaned || 0} false headings to Paragraph`);
+}
+
+function openFindReplaceModal() {
+  document.getElementById('findReplaceModal').style.display = 'flex';
+}
+function closeFindReplaceModal() {
+  document.getElementById('findReplaceModal').style.display = 'none';
+}
+async function runFindReplace(previewOnly) {
+  if (!currentBook) return;
+  const find = document.getElementById('frFind').value;
+  const replace = document.getElementById('frReplace').value;
+  const box = document.getElementById('frPreviewBox');
+  if (!find) { box.textContent = 'ရှာလိုသော စာသားကို ထည့်ပေးပါ။'; return; }
+  const res = await api(`/api/books/${currentBook.id}/find-replace`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ find, replace, preview: previewOnly })
+  });
+  if (previewOnly) {
+    const samples = (res.samples || []).map(s => `<div><b>p.${s.page_num}:</b> …${esc(s.snippet)}…</div>`).join('');
+    box.innerHTML = `<div><b>တွေ့ရှိမှု:</b> စုစုပေါင်း ${res.matches} နေရာ (စာမျက်နှာ ${res.pages} ခု)</div>${samples || '<div style="margin-top:4px;">Match မတွေ့ပါ။</div>'}`;
+  } else {
+    currentBook = await api(`/api/books/${currentBook.id}`);
+    _lastListKey = '';
+    renderAll();
+    box.innerHTML = `<div style="color:#15803d;font-weight:600;">✓ ${res.matches} နေရာ (${res.replaced} blocks) အစားထိုးပြင်ဆင်ပြီးပါပြီ။</div>`;
+    showToast(`Replaced ${res.matches} occurrences`);
+  }
+}
+
+
+async function togglePageAsChapter(pnum) {
+  if (!currentBook) return;
+  const page = (currentBook.pages || []).find(p => p.page_num === pnum);
+  if (!page || !(page.blocks || []).length) { showToast('No blocks on this page yet'); return; }
+  if (pnum === currentPageNum) pushUndoSnapshot();
+  const existingCh = page.blocks.find(b => !b.excluded && b.kind === 'Chapter');
+  if (existingCh) {
+    existingCh.kind = 'Heading';
+    showToast(`Page ${pnum}: Chapter Start ဖြုတ်ပြီး Heading ပြန်ထားပါပြီ`);
+  } else {
+    const target = page.blocks.find(b => !b.excluded && ['Heading', 'Section'].includes(b.kind))
+      || page.blocks.find(b => !b.excluded && (b.text || '').trim());
+    if (!target) { showToast('No active text block on this page'); return; }
+    target.kind = 'Chapter';
+    showToast(`Page ${pnum}: "${(target.text || '').trim().slice(0, 24)}" ကို Chapter Start သတ်မှတ်ပြီးပါပြီ`);
+  }
+  currentBook = await api(`/api/books/${currentBook.id}/pages/${pnum}/update`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ blocks: page.blocks })
+  });
+  _lastListKey = '';
+  renderAll();
+}
+
+
+let _spellSuggestions = [];
+function openSpellCheckModal() {
+  const modal = document.getElementById('spellCheckModal');
+  if (!modal) return;
+  modal.style.display = 'flex';
+  const curPageEl = document.getElementById('scCurPageLabel');
+  if (curPageEl) curPageEl.textContent = currentPageNum || 1;
+}
+function closeSpellCheckModal() {
+  const modal = document.getElementById('spellCheckModal');
+  if (modal) modal.style.display = 'none';
+}
+async function runSpellCheckScan() {
+  if (!currentBook) return;
+  const scope = (document.querySelector('input[name="scScope"]:checked') || {}).value || 'page';
+  const statusEl = document.getElementById('scStatus');
+  const listEl = document.getElementById('scList');
+  const badgeEl = document.getElementById('scEngineBadge');
+  const applyBtn = document.getElementById('scApplyBtn');
+  if (statusEl) statusEl.innerHTML = 'စစ်ဆေးနေပါသည်… (ပထမဆုံးအကြိမ်ဆိုပါက 46 MB မော်ဒယ်ကို အလိုအလျောက် ဒေါင်းလုဒ်ဆွဲနေပါမည်)';
+  if (listEl) listEl.innerHTML = '';
+  if (applyBtn) applyBtn.disabled = true;
+  try {
+    const res = await api(`/api/books/${currentBook.id}/spellcheck`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ page_num: scope === 'page' ? currentPageNum : null }),
+    });
+    if (res.error) {
+      if (statusEl) statusEl.innerHTML = `<span style="color:#b91c1c;">Error: ${esc(res.error)}</span>`;
+      return;
+    }
+    _spellSuggestions = res.suggestions || [];
+    const eng = res.engine || 'symspell_only';
+    if (badgeEl) {
+      badgeEl.textContent = eng === 'kenlm+symspell' ? 'KenLM + SymSpell' : 'SymSpell';
+      badgeEl.style.display = 'inline-block';
+    }
+    if (!_spellSuggestions.length) {
+      if (statusEl) statusEl.innerHTML = '<span style="color:#15803d;font-weight:600;">✓ စာလုံးပေါင်း ပြင်ရန် အကြံပြုချက် မတွေ့ပါ။</span>';
+      if (listEl) listEl.innerHTML = '<div style="padding:16px;text-align:center;color:#64748b;">No spelling suggestions found for this selection.</div>';
+      return;
+    }
+    const paliCount = _spellSuggestions.filter(s => s.is_pali).length;
+    if (statusEl) {
+      statusEl.innerHTML = `စုစုပေါင်း <b>${_spellSuggestions.length}</b> ခု တွေ့ရှိသည်${paliCount ? ` (ပါဠိဟု ယူဆရသော <b>${paliCount}</b> ခုကို မူလအတိုင်း အမှန်ခြစ်ဖြုတ်ထားပါသည်)` : ''}`;
+    }
+    if (listEl) {
+      listEl.innerHTML = _spellSuggestions.map((s, idx) => {
+        const checked = s.is_pali ? '' : 'checked';
+        const paliTag = s.is_pali
+          ? '<span style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;border-radius:4px;padding:1px 5px;font-size:10.5px;font-weight:600;margin-left:6px;">[Pāḷi?]</span>'
+          : '';
+        return `
+          <label style="display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border-bottom:1px solid #e2e8f0;cursor:pointer;background:${s.is_pali ? '#fffbeb' : '#fff'};">
+            <input type="checkbox" class="sc-chk" data-idx="${idx}" ${checked} style="margin-top:3px;">
+            <div style="flex:1;min-width:0;">
+              <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:13px;">
+                <span style="font-size:11px;color:#64748b;font-weight:600;">p.${s.page_num}</span>
+                <span style="color:#b91c1c;text-decoration:line-through;">${esc(s.original)}</span>
+                <span style="color:#64748b;">→</span>
+                <span style="color:#15803d;font-weight:700;">${esc(s.suggested)}</span>
+                ${paliTag}
+              </div>
+              <div style="font-size:11.5px;color:#475569;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">…${esc(s.context || '')}…</div>
+            </div>
+          </label>`;
+      }).join('');
+    }
+    if (applyBtn) applyBtn.disabled = false;
+  } catch (err) {
+    if (statusEl) statusEl.innerHTML = `<span style="color:#b91c1c;">Error: ${esc(err.message || String(err))}</span>`;
+  }
+}
+function toggleAllSpellCheck(checked) {
+  document.querySelectorAll('#scList .sc-chk').forEach(el => { el.checked = !!checked; });
+}
+async function applySpellCheckChanges() {
+  if (!currentBook) return;
+  const selected = [];
+  document.querySelectorAll('#scList .sc-chk:checked').forEach(el => {
+    const idx = parseInt(el.getAttribute('data-idx'), 10);
+    if (!Number.isNaN(idx) && _spellSuggestions[idx]) {
+      selected.push(_spellSuggestions[idx]);
+    }
+  });
+  if (!selected.length) {
+    showToast('ပြင်ဆင်ရန် စာလုံး အနည်းဆုံး ၁ ခု ရွေးချယ်ပါ');
+    return;
+  }
+  const applyBtn = document.getElementById('scApplyBtn');
+  if (applyBtn) applyBtn.disabled = true;
+  try {
+    const res = await api(`/api/books/${currentBook.id}/spellcheck/apply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: selected }),
+    });
+    currentBook = await api(`/api/books/${currentBook.id}`);
+    _lastListKey = '';
+    renderAll();
+    closeSpellCheckModal();
+    showToast(`✓ စာလုံးပေါင်း ${res.applied || 0} နေရာ (စာမျက်နှာ ${res.pages || 0} ခု) ပြင်ဆင်ပြီးပါပြီ`, 3500);
+  } catch (err) {
+    showToast('Error applying spellcheck: ' + (err.message || err));
+  } finally {
+    if (applyBtn) applyBtn.disabled = false;
+  }
+}
+
+
+let spellCheckActive = false;
+let _spellLoading = false;
+let _spellEngine = '';
+let _activePopoverIdx = null;
+
+let _spellMode = localStorage.getItem('studio_spell_mode') || 'local';
+function setSpellMode(m) {
+  _spellMode = m === 'ai' ? 'ai' : 'local';
+  localStorage.setItem('studio_spell_mode', _spellMode);
+  renderResult();
+}
+function runActiveSpellCheck(wholeBook, skipChecked) {
+  if (_spellMode === 'ai') {
+    return runAiSpellCheck(wholeBook, !!skipChecked);
+  }
+  if (wholeBook) {
+    return runWholeBookSpellCheck(!!skipChecked);
+  }
+  return runInlineSpellCheck();
+}
+
+let _bookSpellScanned = false;
+let _bookSpellMap = {};
+let _spellFixedCount = 0;
+let _spellLastPage = 1;
+let _bookSpellCheckedPages = 0;
+
+function updateSpellBtnBadge() {
+  const btn = document.getElementById('btnInlineSpell');
+  if (!btn) return;
+  if (_bookSpellScanned) {
+    const total = getIssuePages().reduce((acc, p) => acc + ((_bookSpellMap[p] || []).length), 0);
+    btn.textContent = total > 0 ? `Spell Check (${total})` : 'Spell Check ✓';
+  } else {
+    btn.textContent = 'Spell Check';
+  }
+}
+
+function syncSpellSessionFromBook() {
+  _bookSpellMap = {};
+  _bookSpellScanned = false;
+  _spellFixedCount = 0;
+  _spellLastPage = 1;
+  _bookSpellCheckedPages = 0;
+  _spellSuggestions = [];
+  spellCheckActive = false;
+  const btn = document.getElementById('btnInlineSpell');
+  if (btn) btn.classList.remove('active');
+  const sess = currentBook && currentBook.spellcheck_session;
+  if (sess && sess.scanned) {
+    _bookSpellScanned = true;
+    _spellEngine = sess.engine || 'symspell_only';
+    _spellFixedCount = sess.fixed_count || 0;
+    _spellLastPage = sess.last_page || 1;
+    _bookSpellCheckedPages = (sess.checked_pages || []).length;
+    for (const s of (sess.suggestions || [])) {
+      const pn = s.page_num;
+      if (!_bookSpellMap[pn]) _bookSpellMap[pn] = [];
+      _bookSpellMap[pn].push(s);
+    }
+  }
+  updateSpellBtnBadge();
+}
+
+let _lastSavedSpellPageTimer = null;
+function saveSpellLastPage(pnum) {
+  if (!currentBook || !_bookSpellScanned) return;
+  clearTimeout(_lastSavedSpellPageTimer);
+  _lastSavedSpellPageTimer = setTimeout(() => {
+    api(`/api/books/${currentBook.id}/spellcheck/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ last_page: pnum }),
+    }).catch(() => {});
+  }, 400);
+}
+
+function getIssuePages() {
+  return Object.keys(_bookSpellMap)
+    .map(k => parseInt(k, 10))
+    .filter(p => (_bookSpellMap[p] || []).length > 0)
+    .sort((a, b) => a - b);
+}
+
+async function runWholeBookSpellCheck(skipChecked = false) {
+  if (!currentBook) return;
+  closeSpellPopover();
+  _spellLoading = true;
+  _spellSuggestions = [];
+  _bookSpellScanned = false;
+  _bookSpellMap = {};
+  if (!skipChecked) { _bookSpellMap = {}; _bookSpellScanned = false; }
+  renderResult();
+  try {
+    const res = await api(`/api/books/${currentBook.id}/spellcheck`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ page_num: null, skip_checked: !!skipChecked }),
+    });
+    if (res.error) {
+      showToast('Spell Check Error: ' + res.error);
+      return;
+    }
+    _spellEngine = res.engine || 'symspell_only';
+    if (!skipChecked) _spellFixedCount = 0;
+    _bookSpellMap = {};
+    const all = res.suggestions || [];
+    for (const s of all) {
+      const pn = s.page_num;
+      if (!_bookSpellMap[pn]) _bookSpellMap[pn] = [];
+      _bookSpellMap[pn].push(s);
+    }
+    _bookSpellScanned = true;
+    _bookSpellCheckedPages = res.checked_count != null ? res.checked_count : ((res.checked_pages || []).length || _bookSpellCheckedPages);
+    const issuePages = getIssuePages();
+    if (!issuePages.length) {
+      _spellSuggestions = [];
+      showToast('✓ စာအုပ်တစ်အုပ်လုံးတွင် စာလုံးပေါင်း အမှားမတွေ့ပါ', 3500);
+    } else {
+      _bookSpellScanned = true;
+      if (!(_bookSpellMap[currentPageNum] || []).length) {
+        selectPage(issuePages[0]);
+      } else {
+        _spellSuggestions = _bookSpellMap[currentPageNum] || [];
+      }
+      updateSpellBtnBadge();
+      saveSpellLastPage(currentPageNum);
+      showToast(`စာအုပ်တစ်အုပ်လုံး: စာမျက်နှာ ${issuePages.length} ခုတွင် ${all.length} ခု တွေ့ရှိသည်`, 3500);
+    }
+  } catch (err) {
+    showToast('Spell Check Error: ' + (err.message || err));
+  } finally {
+    _spellLoading = false;
+    renderResult();
+  }
+}
+
+function jumpIssuePage(dir) {
+  const pages = getIssuePages();
+  if (!pages.length) {
+    showToast('✓ စာအုပ်တစ်အုပ်လုံး စစ်ဆေးပြီးပါပြီ');
+    return;
+  }
+  let target = null;
+  if (dir > 0) {
+    target = pages.find(p => p > currentPageNum) ?? pages[0];
+  } else {
+    const rev = [...pages].reverse();
+    target = rev.find(p => p < currentPageNum) ?? pages[pages.length - 1];
+  }
+  if (target != null) selectPage(target);
+}
+
+function renderTextWithSpellMarks(text, blockIdx) {
+  const items = _spellSuggestions
+    .map((s, idx) => ({ ...s, idx }))
+    .filter(s => s.block_idx === blockIdx && s.page_num === currentPageNum);
+  if (!items.length) return esc(text).replace(/\n/g, '<br/>');
+  let out = '';
+  let pos = 0;
+  // Find non-overlapping occurrences in order
+  const spans = [];
+  for (const it of items) {
+    const found = text.indexOf(it.original);
+    if (found >= 0) {
+      spans.push({ start: found, end: found + it.original.length, it });
+    }
+  }
+  spans.sort((a, b) => a.start - b.start);
+  for (const sp of spans) {
+    if (sp.start < pos) continue;
+    out += esc(text.slice(pos, sp.start)).replace(/\n/g, '<br/>');
+    const cls = sp.it.is_pali ? 'sc-mark sc-pali' : 'sc-mark';
+    out += `<span id="scMark_${sp.it.idx}" class="${cls}" onclick="event.stopPropagation(); openSpellPopover(event, ${sp.it.idx})">${esc(text.slice(sp.start, sp.end))}</span>`;
+    pos = sp.end;
+  }
+  out += esc(text.slice(pos)).replace(/\n/g, '<br/>');
+  return out;
+}
+
+async function startInlineSpellCheck() {
+  spellCheckActive = true;
+  const btn = document.getElementById('btnInlineSpell');
+  if (btn) btn.classList.add('active');
+  if (resultTab !== 'read') {
+    await setResultTab('read');
+  }
+  if (_bookSpellScanned) {
+    const issuePages = getIssuePages();
+    let target = _spellLastPage || currentPageNum;
+    if (!(_bookSpellMap[target] || []).length && issuePages.length) {
+      target = issuePages.find(p => p >= target) || issuePages[0];
+    }
+    if (target && target !== currentPageNum) {
+      selectPage(target);
+    } else {
+      _spellSuggestions = _bookSpellMap[currentPageNum] || [];
+      renderResult();
+    }
+    if (issuePages.length) {
+      showToast(`ယခင်စစ်ဆေးထားသည့်နေရာ (p.${currentPageNum}) မှ ဆက်လက်ပြင်ဆင်နိုင်ပါပြီ`, 3000);
+    }
+    return;
+  }
+  await runActiveSpellCheck(false, false);
+}
+
+function stopInlineSpellCheck() {
+  spellCheckActive = false;
+  if (!_bookSpellScanned) _spellSuggestions = [];
+  closeSpellPopover();
+  const btn = document.getElementById('btnInlineSpell');
+  if (btn) btn.classList.remove('active');
+  updateSpellBtnBadge();
+  renderResult();
+}
+
+function toggleInlineSpellCheck() {
+  if (spellCheckActive) stopInlineSpellCheck();
+  else startInlineSpellCheck();
+}
+
+async function runInlineSpellCheck() {
+  if (!currentBook) return;
+  closeSpellPopover();
+  _spellLoading = true;
+  _spellSuggestions = [];
+  renderResult();
+  try {
+    const res = await api(`/api/books/${currentBook.id}/spellcheck`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ page_num: currentPageNum }),
+    });
+    if (res.error) {
+      showToast('Spell Check Error: ' + res.error);
+      _spellSuggestions = [];
+    } else {
+      _spellEngine = res.engine || 'symspell_only';
+      _spellSuggestions = res.suggestions || [];
+    }
+  } catch (err) {
+    showToast('Spell Check Error: ' + (err.message || err));
+  } finally {
+    _spellLoading = false;
+    renderResult();
+  }
+}
+
+
+function focusSpellMark(idx) {
+  const el = document.getElementById('scMark_' + idx);
+  if (el) {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    openSpellPopover({ target: el }, idx);
+  }
+}
+
+function openSpellPopover(ev, idx) {
+  const s = _spellSuggestions[idx];
+  if (!s) return;
+  _activePopoverIdx = idx;
+  const pop = document.getElementById('spellPopover');
+  if (!pop) return;
+  const paliBadge = s.is_pali ? '<span style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;border-radius:4px;padding:1px 5px;font-size:10px;font-weight:600;">[Pāḷi?]</span>' : '';
+  pop.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+      <span style="font-weight:600;color:#b91c1c;">${esc(s.original)} ${paliBadge}</span>
+      <button type="button" style="border:none;background:none;cursor:pointer;font-size:14px;color:#64748b;" onclick="closeSpellPopover()">✕</button>
+    </div>
+    ${s.reason ? `<div style="font-size:11px;color:#6d28d9;background:#f5f3ff;border-radius:5px;padding:4px 6px;margin-bottom:6px;">✨ ${esc(s.reason)}</div>` : ''}
+    <div style="display:flex;gap:5px;margin-bottom:6px;">
+      <button type="button" class="btn btn-primary" style="flex:1;justify-content:center;font-size:12px;" onclick="acceptSpellSuggestion(${idx})">ဒီနေရာ → ${esc(s.suggested)}</button>
+      <button type="button" class="btn" style="padding:4px 8px;font-size:11.5px;border-color:#2563eb;color:#1d4ed8;font-weight:600;" onclick="acceptSpellAllBook(${idx})" title="ဤစကားလုံးကို စာအုပ်တစ်အုပ်လုံးတွင် ပြင်ရန်">တစ်အုပ်လုံး</button>
+    </div>
+    <div style="display:flex;gap:4px;margin-bottom:7px;">
+      <input id="scCustomInput" type="text" value="${esc(s.original)}" style="flex:1;min-width:0;padding:4px 6px;border:1px solid #cbd5e1;border-radius:5px;font-size:12px;" onkeydown="if(event.key==='Enter') applyCustomSpell(${idx})">
+      <button type="button" class="btn" style="padding:4px 7px;font-size:11.5px;" onclick="applyCustomSpell(${idx})" title="ဒီနေရာတစ်ခုတည်း ပြင်ရန်">Apply</button>
+      <button type="button" class="btn" style="padding:4px 7px;font-size:11.5px;border-color:#2563eb;color:#1d4ed8;" onclick="applyCustomSpellAllBook(${idx})" title="ရိုက်ထည့်ထားသည့်အတိုင်း စာအုပ်တစ်အုပ်လုံး ပြင်ရန်">All</button>
+    </div>
+    <div style="display:flex;justify-content:space-between;gap:4px;flex-wrap:wrap;">
+      <button type="button" class="btn" style="padding:3px 7px;font-size:11px;color:#475569;" onclick="ignoreSpellSuggestion(${idx})">Ignore (၁)</button>
+      <button type="button" class="btn" style="padding:3px 7px;font-size:11px;color:#475569;" onclick="ignoreSpellAllBook(${idx})">Ignore (တစ်အုပ်)</button>
+      <button type="button" class="btn" style="padding:3px 7px;font-size:11px;border-color:#0f766e;color:#0f766e;font-weight:600;" onclick="ignoreSpellGlobal(${idx})" title="စာအုပ်အားလုံးအတွက် Global Dictionary ထဲ ထည့်သိမ်းရန်">+ Global Dict</button>
+    </div>
+  `;
+  pop.style.display = 'block';
+  const rect = ev.target.getBoundingClientRect();
+  const left = Math.min(window.innerWidth - 335, Math.max(12, rect.left));
+  const top = Math.min(window.innerHeight - 170, rect.bottom + 6);
+  pop.style.left = left + 'px';
+  pop.style.top = top + 'px';
+}
+
+function closeSpellPopover() {
+  const pop = document.getElementById('spellPopover');
+  if (pop) pop.style.display = 'none';
+  _activePopoverIdx = null;
+}
+
+async function _applySingleSpellItem(idx, replacement) {
+  const s = _spellSuggestions[idx];
+  if (!s || !currentBook || !replacement || replacement === s.original) return;
+  pushUndoSnapshot();
+  try {
+    await api(`/api/books/${currentBook.id}/spellcheck/apply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: [{ page_num: s.page_num, block_idx: s.block_idx, original: s.original, suggested: replacement }],
+      }),
+    });
+    const curPage = getPage();
+    if (curPage && curPage.blocks && curPage.blocks[s.block_idx]) {
+      const blk = curPage.blocks[s.block_idx];
+      if (blk.text) blk.text = blk.text.split(s.original).join(replacement);
+      if (blk.html) blk.html = blk.html.split(s.original).join(replacement);
+      curPage.edited = true;
+    }
+    _spellSuggestions.splice(idx, 1);
+    _spellFixedCount += 1;
+    if (_bookSpellScanned) _bookSpellMap[currentPageNum] = _spellSuggestions;
+    updateSpellBtnBadge();
+    closeSpellPopover();
+    renderHeader();
+    renderPageList();
+    renderCurrentPage();
+    showToast(`✓ "${s.original}" → "${replacement}" ပြင်ပြီးပါပြီ`);
+  } catch (err) {
+    showToast('Error: ' + (err.message || err));
+  }
+}
+
+function acceptSpellSuggestion(idx) {
+  const s = _spellSuggestions[idx];
+  if (s) _applySingleSpellItem(idx, s.suggested);
+}
+
+function applyCustomSpell(idx) {
+  const inp = document.getElementById('scCustomInput');
+  if (inp) _applySingleSpellItem(idx, inp.value.trim());
+}
+
+async function ignoreSpellSuggestion(idx) {
+  const s = _spellSuggestions[idx];
+  _spellSuggestions.splice(idx, 1);
+  if (_bookSpellScanned) _bookSpellMap[currentPageNum] = _spellSuggestions;
+  closeSpellPopover();
+  renderResult();
+  if (s && currentBook) {
+    try {
+      await api(`/api/books/${currentBook.id}/spellcheck/ignore`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ word: s.original, page_num: s.page_num, block_idx: s.block_idx, whole_book: false }),
+      });
+    } catch (e) {}
+  }
+}
+
+
+async function ignoreSpellGlobal(idx) {
+  const s = _spellSuggestions[idx];
+  if (!s) return;
+  const orig = s.original;
+  _removeWordFromSpellMaps(orig);
+  updateSpellBtnBadge();
+  closeSpellPopover();
+  renderResult();
+  try {
+    await api('/api/spellcheck/global-ignore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ word: orig, book_id: currentBook ? currentBook.id : null }),
+    });
+  } catch (e) {}
+  showToast(`"${orig}" ကို Global Dictionary ထဲ သိမ်းဆည်းပြီးပါပြီ (စာအုပ်အားလုံးတွင် မှန်သည်ဟု မှတ်မည်)`);
+}
+
+function _removeWordFromSpellMaps(originalWord) {
+  _spellSuggestions = _spellSuggestions.filter(item => item.original !== originalWord);
+  if (_bookSpellScanned) {
+    for (const pKey of Object.keys(_bookSpellMap)) {
+      _bookSpellMap[pKey] = (_bookSpellMap[pKey] || []).filter(item => item.original !== originalWord);
+    }
+    _spellSuggestions = _bookSpellMap[currentPageNum] || [];
+  }
+}
+
+async function _applyWholeBookSpell(originalWord, replacement) {
+  if (!currentBook || !originalWord || !replacement || originalWord === replacement) return;
+  try {
+    const res = await api(`/api/books/${currentBook.id}/find-replace`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ find: originalWord, replace: replacement, preview: false }),
+    });
+    currentBook = await api(`/api/books/${currentBook.id}`);
+    _removeWordFromSpellMaps(originalWord);
+    _spellFixedCount += (res.matches || 1);
+    updateSpellBtnBadge();
+    closeSpellPopover();
+    _lastListKey = '';
+    renderAll();
+    showToast(`✓ စာအုပ်တစ်အုပ်လုံး "${originalWord}" → "${replacement}" (${res.matches || 0} နေရာ) ပြင်ပြီးပါပြီ`, 3500);
+  } catch (err) {
+    showToast('Error: ' + (err.message || err));
+  }
+}
+
+function acceptSpellAllBook(idx) {
+  const s = _spellSuggestions[idx];
+  if (s) _applyWholeBookSpell(s.original, s.suggested);
+}
+
+function applyCustomSpellAllBook(idx) {
+  const s = _spellSuggestions[idx];
+  const inp = document.getElementById('scCustomInput');
+  if (s && inp) _applyWholeBookSpell(s.original, inp.value.trim());
+}
+
+async function ignoreSpellAllBook(idx) {
+  const s = _spellSuggestions[idx];
+  if (!s) return;
+  const orig = s.original;
+  _removeWordFromSpellMaps(orig);
+  updateSpellBtnBadge();
+  closeSpellPopover();
+  renderResult();
+  if (currentBook) {
+    try {
+      await api(`/api/books/${currentBook.id}/spellcheck/ignore`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ word: orig, whole_book: true }),
+      });
+    } catch (e) {}
+  }
+  showToast(`"${orig}" ကို စာအုပ်တစ်အုပ်လုံးတွင် မှန်သည်ဟု မှတ်သားပြီးပါပြီ`);
+}
+
+
+document.addEventListener('click', (e) => {
+  const pop = document.getElementById('spellPopover');
+  if (pop && pop.style.display === 'block' && !pop.contains(e.target) && !e.target.classList.contains('sc-mark')) {
+    closeSpellPopover();
+  }
+});
+
+
+let _hideLeft = localStorage.getItem('studio_hide_left') === '1';
+let _hideRight = localStorage.getItem('studio_hide_right') === '1';
+
+function applyWorkspaceLayout() {
+  const ws = document.getElementById('workspaceView');
+  if (!ws) return;
+  ws.classList.toggle('hide-left', _hideLeft);
+  ws.classList.toggle('hide-right', _hideRight);
+  const bL = document.getElementById('btnTogglePages');
+  const bR = document.getElementById('btnToggleInsp');
+  const bF = document.getElementById('btnToggleFocus');
+  if (bL) bL.classList.toggle('btn-toggle-on', !_hideLeft);
+  if (bR) bR.classList.toggle('btn-toggle-on', !_hideRight);
+  if (bF) bF.classList.toggle('btn-toggle-on', _hideLeft && _hideRight);
+  if (typeof renderPdfOverlays === 'function') {
+    setTimeout(renderPdfOverlays, 60);
+  }
+}
+
+function togglePane(side) {
+  if (side === 'left') _hideLeft = !_hideLeft;
+  else if (side === 'right') _hideRight = !_hideRight;
+  localStorage.setItem('studio_hide_left', _hideLeft ? '1' : '0');
+  localStorage.setItem('studio_hide_right', _hideRight ? '1' : '0');
+  applyWorkspaceLayout();
+}
+
+function toggleFocusMode() {
+  const inFocus = _hideLeft && _hideRight;
+  _hideLeft = !inFocus;
+  _hideRight = !inFocus;
+  localStorage.setItem('studio_hide_left', _hideLeft ? '1' : '0');
+  localStorage.setItem('studio_hide_right', _hideRight ? '1' : '0');
+  applyWorkspaceLayout();
+}
+
+function stepPage(delta) {
+  if (!currentBook || !(currentBook.pages || []).length) return;
+  const maxP = currentBook.pages.length;
+  const next = Math.max(1, Math.min(maxP, (currentPageNum || 1) + delta));
+  if (next !== currentPageNum) selectPage(next);
+}
+
+document.addEventListener('keydown', (e) => {
+  const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+  if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'f' || e.key === 'F') {
+    const ws = document.getElementById('workspaceView');
+    if (ws && ws.style.display !== 'none') {
+      e.preventDefault();
+      toggleFocusMode();
+    }
+  }
+  if (e.key === 'p' || e.key === 'P') {
+    const ws = document.getElementById('workspaceView');
+    if (ws && ws.style.display !== 'none') { e.preventDefault(); togglePane('left'); }
+  }
+  if ((e.key === 'i' || e.key === 'I') && _activePopoverIdx === null) {
+    const ws = document.getElementById('workspaceView');
+    if (ws && ws.style.display !== 'none') { e.preventDefault(); togglePane('right'); }
+  }
+});
+
+
+async function refreshGeminiStatus() {
+  try {
+    const cfg = await api('/api/gemini/config');
+    const btn = document.getElementById('btnGemini');
+    if (btn) {
+      btn.textContent = cfg.has_key ? '✨ Gemini ✓' : '✨ Gemini API';
+      btn.style.borderColor = cfg.has_key ? '#16a34a' : '';
+      btn.style.color = cfg.has_key ? '#15803d' : '';
+    }
+    const status = document.getElementById('geminiKeyStatus');
+    const delBtn = document.getElementById('btnDeleteGeminiKey');
+    if (status) {
+      status.textContent = cfg.has_key ? `Saved Key: ${cfg.masked_key}` : 'No API Key saved yet.';
+      status.style.color = cfg.has_key ? '#0f766e' : '#64748b';
+    }
+    if (delBtn) delBtn.style.display = cfg.has_key ? 'inline-flex' : 'none';
+    const sel = document.getElementById('geminiModelSelect');
+    if (sel && cfg.model) sel.value = cfg.model;
+  } catch (e) {}
+}
+
+async function loadLiveGeminiModels(autoPickBest) {
+  const key = ((document.getElementById('geminiApiKeyInput') || {}).value || '').trim();
+  const info = document.getElementById('geminiModelInfo');
+  const sel = document.getElementById('geminiModelSelect');
+  if (info) info.textContent = 'Checking models…';
+  try {
+    const res = await api('/api/gemini/models', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ api_key: key }),
+    });
+    if (res.error) {
+      if (info) info.innerHTML = `<span style="color:#b91c1c;">${esc(res.error)}</span>`;
+      return;
+    }
+    const list = res.models || [];
+    if (sel && list.length) {
+      const prevVal = sel.value;
+      sel.innerHTML = list.map(m =>
+        `<option value="${esc(m.id)}">${esc(m.id)} — ${esc(m.note)}</option>`
+      ).join('');
+      if (autoPickBest || !prevVal || !list.some(m => m.id === prevVal)) {
+        sel.value = res.best_model || list[0].id;
+      } else {
+        sel.value = prevVal;
+      }
+      if (!sel.value && list.length) sel.value = list[0].id;
+    }
+    if (info) {
+      info.innerHTML = `<span style="color:#15803d;font-weight:600;">✓ ${list.length} models · Best: ${esc(res.best_model)}</span>`;
+    }
+  } catch (e) {
+    if (info) info.textContent = '';
+  }
+}
+
+function toggleGeminiKeyVisibility() {
+  const inp = document.getElementById('geminiApiKeyInput');
+  if (inp) inp.type = inp.type === 'password' ? 'text' : 'password';
+}
+async function deleteGeminiKey() {
+  await api('/api/gemini/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ clear: true }),
+  });
+  const inp = document.getElementById('geminiApiKeyInput');
+  if (inp) inp.value = '';
+  const info = document.getElementById('geminiModelInfo');
+  if (info) info.textContent = '';
+  const sel = document.getElementById('geminiModelSelect');
+  if (sel) sel.innerHTML = '<option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Default)</option>';
+  await refreshGeminiStatus();
+  showToast('Gemini API Key ကို ဖျက်လိုက်ပါပြီ');
+}
+
+function openAboutModal() {
+  const m = document.getElementById('aboutModal');
+  if (m) m.style.display = 'flex';
+}
+function closeAboutModal() {
+  const m = document.getElementById('aboutModal');
+  if (m) m.style.display = 'none';
+}
+
+async function openGeminiModal() {
+  const m = document.getElementById('geminiModal');
+  if (m) m.style.display = 'flex';
+  await refreshGeminiStatus();
+  const status = document.getElementById('geminiKeyStatus');
+  if (status && status.textContent.includes('Saved Key:')) {
+    loadLiveGeminiModels(false);
+  }
+}
+function closeGeminiModal() {
+  const m = document.getElementById('geminiModal');
+  if (m) m.style.display = 'none';
+}
+async function saveGeminiModal() {
+  const key = (document.getElementById('geminiApiKeyInput') || {}).value || '';
+  const model = (document.getElementById('geminiModelSelect') || {}).value || 'gemini-2.5-flash';
+  const res = await api('/api/gemini/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ api_key: key.trim(), model }),
+  });
+  if (document.getElementById('geminiApiKeyInput')) document.getElementById('geminiApiKeyInput').value = '';
+  await refreshGeminiStatus();
+  closeGeminiModal();
+  showToast(res.has_key ? `✓ Gemini API (${res.model}) သိမ်းဆည်းပြီးပါပြီ` : 'Gemini config updated');
+}
+
+async function runAiSpellCheck(wholeBook, skipChecked = false) {
+  if (!currentBook) return;
+  closeSpellPopover();
+  _spellLoading = true;
+  _spellSuggestions = [];
+  if (wholeBook && !skipChecked) {
+    _bookSpellMap = {};
+    _bookSpellScanned = false;
+  }
+  renderResult();
+  try {
+    const res = await api(`/api/books/${currentBook.id}/ai-spellcheck`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ page_num: wholeBook ? null : currentPageNum, skip_checked: !!skipChecked }),
+    });
+    if (res.error) {
+      showToast(res.error, 4000);
+      if (String(res.error).includes('API Key')) openGeminiModal();
+      return;
+    }
+    _spellEngine = res.engine || 'gemini';
+    const items = res.suggestions || [];
+    if (wholeBook) {
+      if (!skipChecked) _spellFixedCount = 0;
+      _bookSpellMap = {};
+      for (const s of items) {
+        const pn = s.page_num;
+        if (!_bookSpellMap[pn]) _bookSpellMap[pn] = [];
+        _bookSpellMap[pn].push(s);
+      }
+      _bookSpellScanned = true;
+      _bookSpellCheckedPages = res.checked_count != null ? res.checked_count : ((res.checked_pages || []).length || _bookSpellCheckedPages);
+      const issuePages = getIssuePages();
+      if (!issuePages.length) {
+        _spellSuggestions = [];
+        showToast('✓ AI စစ်ဆေးမှုအရ စာလုံးပေါင်း အမှားမတွေ့ပါ', 3500);
+      } else {
+        if (!(_bookSpellMap[currentPageNum] || []).length) selectPage(issuePages[0]);
+        else _spellSuggestions = _bookSpellMap[currentPageNum] || [];
+        updateSpellBtnBadge();
+        saveSpellLastPage(currentPageNum);
+        showToast(`✨ Gemini AI: စာမျက်နှာ ${issuePages.length} ခုတွင် ${items.length} ခု တွေ့ရှိသည်`, 3500);
+      }
+    } else {
+      _spellSuggestions = items;
+      if (_bookSpellScanned) _bookSpellMap[currentPageNum] = items;
+      updateSpellBtnBadge();
+      showToast(items.length ? `✨ Gemini AI: ${items.length} ခု တွေ့ရှိသည်` : '✓ AI: ဤစာမျက်နှာတွင် အမှားမတွေ့ပါ');
+    }
+  } catch (err) {
+    showToast('AI Spell Check Error: ' + (err.message || err), 4000);
+  } finally {
+    _spellLoading = false;
+    renderResult();
+  }
+}
+
+document.addEventListener('DOMContentLoaded', refreshGeminiStatus);
+
+</script>
+
+<script>
+async function openModelsModal() {
+  const modal = document.getElementById('modelsModal');
+  modal.style.display = 'flex';
+  document.getElementById('remoteTestResult').textContent = '';
+  try {
+    const res = await fetch('/api/remote/config').then(r => r.json());
+    const ws = res.workers || [];
+    document.getElementById('w1Url').value = ws[0] ? ws[0].url : '';
+    document.getElementById('w1Key').value = ws[0] ? ws[0].api_key : '';
+    document.getElementById('w2Url').value = ws[1] ? ws[1].url : '';
+    document.getElementById('w2Key').value = ws[1] ? ws[1].api_key : '';
+    const cEl = document.getElementById('workerConcurrency'); if (cEl) cEl.value = String(res.concurrency || 1);
+  } catch (e) {}
+}
+function closeModelsModal() {
+  document.getElementById('modelsModal').style.display = 'none';
+}
+function _collectWorkers() {
+  const arr = [];
+  const u1 = document.getElementById('w1Url').value.trim();
+  const k1 = document.getElementById('w1Key').value.trim();
+  if (u1) arr.push({ url: u1, api_key: k1 });
+  const u2 = document.getElementById('w2Url').value.trim();
+  const k2 = document.getElementById('w2Key').value.trim();
+  if (u2) arr.push({ url: u2, api_key: k2 });
+  return arr;
+}
+async function testRemoteWorkers() {
+  const out = document.getElementById('remoteTestResult');
+  const ws = _collectWorkers();
+  if (!ws.length) { out.style.color = '#b91c1c'; out.textContent = 'URL အနည်းဆုံး ၁ ခု ထည့်ပေးပါ။'; return; }
+  out.style.color = '#334155';
+  out.textContent = 'Testing connection...';
+  const msgs = [];
+  let allOk = true;
+  for (let i = 0; i < ws.length; i++) {
+    const r = await fetch('/api/remote/test', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(ws[i])
+    }).then(x => x.json());
+    if (!r.ok) allOk = false;
+    msgs.push(`Worker ${i+1}: ${r.ok ? 'Connected OK' : 'Failed (' + r.message + ')'}`);
+  }
+  out.style.color = allOk ? '#15803d' : '#b91c1c';
+  out.textContent = msgs.join('  |  ');
+}
+async function saveRemoteWorkers() {
+  const out = document.getElementById('remoteTestResult');
+  const ws = _collectWorkers();
+  out.style.color = '#334155';
+  out.textContent = 'Saving & verifying...';
+  const r = await fetch('/api/remote/config', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ workers: ws, concurrency: Number((document.getElementById('workerConcurrency') || {}).value || 1) })
+  }).then(x => x.json());
+  const results = r.results || [];
+  const okCnt = results.filter(x => x.ok).length;
+  if (okCnt > 0) {
+    out.style.color = '#15803d';
+    out.textContent = `Connected ${okCnt}/${results.length} Remote T4 GPU(s)!`;
+    setTimeout(() => { closeModelsModal(); if (typeof pollHealth === 'function') pollHealth(); }, 600);
+  } else {
+    out.style.color = '#b91c1c';
+    out.textContent = results.length ? ('Failed: ' + results.map(x => x.message).join('; ')) : 'Cleared workers.';
+  }
+}
+</script>
+
+
+<!-- Export Metadata & Cover Modal -->
+<div id="exportModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:65;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:12px;width:480px;max-width:94vw;padding:20px 22px;box-shadow:0 16px 40px rgba(0,0,0,.22);">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <h3 style="margin:0;font-size:16px;">Export Settings (Title / Author / Cover)</h3>
+      <button class="btn" onclick="document.getElementById('exportModal').style.display='none'">Close</button>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px;font-size:13px;">
+      <div>
+        <label style="font-weight:600;display:block;margin-bottom:4px;">စာအုပ်အမည် (Book Title)</label>
+        <input id="expTitle" type="text" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;box-sizing:border-box;">
+      </div>
+      <div>
+        <label style="font-weight:600;display:block;margin-bottom:4px;">ကျမ်းပြုဆရာတော် / စာရေးသူ (Author — Optional)</label>
+        <input id="expAuthor" type="text" placeholder="ဥပမာ — သပြေကန်ဆရာတော်ဘုရားကြီး" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;box-sizing:border-box;">
+      </div>
+      <div>
+        <label style="font-weight:600;display:block;margin-bottom:4px;">မျက်နှာဖုံးစာမျက်နှာ (Cover Image Page)</label>
+        <select id="expCover" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+          <option value="0">None (မျက်နှာဖုံးပုံ မထည့်ပါ)</option>
+          <option value="1">Page 1 (ပထမစာမျက်နှာကို မျက်နှာဖုံးထည့်မည်)</option>
+          <option value="2">Page 2</option>
+        </select>
+      </div>
+      <div style="border-top:1px solid #e5e7eb;padding-top:10px;display:flex;flex-direction:column;gap:8px;">
+        <div>
+          <label style="font-weight:600;display:block;margin-bottom:4px;">Word Running Header (စာမျက်နှာအပေါ် ခေါင်းစီး)</label>
+          <div style="display:flex;gap:6px;">
+            <select id="expHeaderMode" onchange="document.getElementById('expHeaderText').style.display=this.value==='custom'?'block':'none'" style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;flex:1;">
+              <option value="none">None (မထည့်ပါ)</option>
+              <option value="title">Book Title (စာအုပ်အမည်)</option>
+              <option value="custom">Custom Text…</option>
+            </select>
+            <input id="expHeaderText" type="text" placeholder="ခေါင်းစီးစာသား" style="display:none;flex:1.3;padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+          </div>
+        </div>
+        <div>
+          <label style="font-weight:600;display:block;margin-bottom:4px;">Word Running Footer (စာမျက်နှာအောက် စာတန်း — Optional)</label>
+          <input id="expFooterText" type="text" placeholder="ဥပမာ — ပမာဓမ္မပါလ" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;box-sizing:border-box;">
+        </div>
+        <div style="display:flex;gap:8px;">
+          <div style="flex:1;">
+            <label style="font-weight:600;display:block;margin-bottom:4px;">Page Numbers (စာမျက်နှာနံပါတ်)</label>
+            <select id="expPagePos" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+              <option value="none">None</option>
+              <option value="bottom_center">Bottom Center</option>
+              <option value="bottom_right">Bottom Right</option>
+              <option value="top_right">Top Right</option>
+            </select>
+          </div>
+          <div style="flex:1;">
+            <label style="font-weight:600;display:block;margin-bottom:4px;">Number Format</label>
+            <select id="expPageFmt" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+              <option value="myanmar">Myanmar (၁, ၂, ၃…)</option>
+              <option value="decimal">Arabic (1, 2, 3…)</option>
+            </select>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:flex-end;">
+          <div style="flex:1.5;">
+            <label style="font-weight:600;display:block;margin-bottom:4px;">Start Page Numbers From (စတင်တပ်မည့် စာရွက်)</label>
+            <select id="expStartMode" onchange="document.getElementById('expStartPageWrap').style.display=this.value==='custom_page'?'block':'none'" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+              <option value="after_cover">After Cover / Title (မျက်နှာဖုံးပြီးနောက်)</option>
+              <option value="first_chapter">First Chapter (ပထမဆုံး Chapter မှစ၍)</option>
+              <option value="custom_page">Specific PDF Page # (စာမျက်နှာရွေးမည်)…</option>
+            </select>
+          </div>
+          <div id="expStartPageWrap" style="display:none;flex:0.65;">
+            <label style="font-weight:600;display:block;margin-bottom:4px;">PDF Page</label>
+            <input id="expStartPage" type="number" min="1" value="1" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;box-sizing:border-box;">
+          </div>
+          <div style="flex:0.65;">
+            <label style="font-weight:600;display:block;margin-bottom:4px;">Start At #</label>
+            <input id="expStartNum" type="number" min="1" value="1" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;box-sizing:border-box;">
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="expMetaStatus" style="font-size:12px;color:#15803d;margin:10px 0 6px;min-height:16px;"></div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:8px;">
+      <button class="btn" onclick="saveExportMeta()">Save Info</button>
+      <button class="btn btn-primary" onclick="saveAndExport('docx')">Save &amp; Export Word (.docx)</button>
+      <button class="btn" onclick="saveAndExport('epub')">Save &amp; Export EPUB</button>
+    </div>
+  </div>
+</div>
+
+<!-- Auto Running-Heads Modal -->
+<div id="runningHeadsModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:65;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:12px;width:540px;max-width:94vw;padding:20px 22px;box-shadow:0 16px 40px rgba(0,0,0,.22);">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <h3 style="margin:0;font-size:16px;">Auto-Detected Headers / Footers / Page Numbers</h3>
+      <button class="btn" onclick="document.getElementById('runningHeadsModal').style.display='none'">Close</button>
+    </div>
+    <p style="font-size:12px;color:#555;margin:0 0 10px;">စာအုပ်တစ်အုပ်လုံးတွင် ထပ်ခါထပ်ခါ ပေါ်နေသော ခေါင်းစီး/စာမျက်နှာနံပါတ်များကို ရွေးချယ်ပြီး တစ်ချက်တည်း ဖယ်ရှားနိုင်ပါသည်။</p>
+    <div id="runningHeadsList" style="max-height:280px;overflow-y:auto;border:1px solid #e5e7eb;border-radius:8px;padding:8px;margin-bottom:12px;font-size:13px;">Loading...</div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button class="btn btn-primary" onclick="applySelectedRunningHeads()">Exclude Selected on All Pages</button>
+    </div>
+  </div>
+</div>
+
+<script>
+function openExportModal() {
+  document.getElementById('exportMenu').classList.remove('open');
+  if (!currentBook) return;
+  document.getElementById('expTitle').value = currentBook.title || '';
+  document.getElementById('expAuthor').value = currentBook.author || '';
+  document.getElementById('expCover').value = String(currentBook.cover_page || 0);
+  const hm = currentBook.header_mode || 'none';
+  document.getElementById('expHeaderMode').value = hm;
+  document.getElementById('expHeaderText').value = currentBook.header_text || '';
+  document.getElementById('expHeaderText').style.display = hm === 'custom' ? 'block' : 'none';
+  document.getElementById('expFooterText').value = currentBook.footer_text || '';
+  document.getElementById('expPagePos').value = currentBook.page_num_pos || 'none';
+  document.getElementById('expPageFmt').value = currentBook.page_num_fmt || 'myanmar';
+  const sm = currentBook.page_num_start_mode || 'after_cover';
+  document.getElementById('expStartMode').value = sm;
+  document.getElementById('expStartPage').value = String(currentBook.page_num_start_page || 1);
+  document.getElementById('expStartPageWrap').style.display = sm === 'custom_page' ? 'block' : 'none';
+  document.getElementById('expStartNum').value = String(currentBook.page_num_start_num || 1);
+  document.getElementById('expMetaStatus').textContent = '';
+  document.getElementById('exportModal').style.display = 'flex';
+}
+async function saveExportMeta() {
+  if (!currentBook) return false;
+  const payload = {
+    title: document.getElementById('expTitle').value.trim(),
+    author: document.getElementById('expAuthor').value.trim(),
+    cover_page: parseInt(document.getElementById('expCover').value || '0', 10),
+    header_mode: document.getElementById('expHeaderMode').value,
+    header_text: document.getElementById('expHeaderText').value.trim(),
+    footer_text: document.getElementById('expFooterText').value.trim(),
+    page_num_pos: document.getElementById('expPagePos').value,
+    page_num_fmt: document.getElementById('expPageFmt').value,
+    page_num_start_mode: document.getElementById('expStartMode').value,
+    page_num_start_page: parseInt(document.getElementById('expStartPage').value || '1', 10),
+    page_num_start_num: parseInt(document.getElementById('expStartNum').value || '1', 10),
+  };
+  const res = await fetch(`/api/books/${currentBook.id}/metadata`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
+  }).then(r => r.json());
+  if (res && res.id) {
+    currentBook = res;
+    if (typeof renderBookHeader === 'function') renderBookHeader();
+    const tEl = document.getElementById('hdrTitle');
+    if (tEl) tEl.textContent = currentBook.title;
+    document.getElementById('expMetaStatus').textContent = 'Saved book metadata!';
+    return true;
+  }
+  return false;
+}
+async function saveAndExport(fmt) {
+  await saveExportMeta();
+  document.getElementById('exportModal').style.display = 'none';
+  exportBook(fmt);
+}
+async function runSmartCheckScan() {
+  if (!currentBook) return;
+  const st = document.getElementById('smartToolStatus');
+  st.textContent = 'Scanning all pages for OCR issues...';
+  const res = await fetch(`/api/books/${currentBook.id}/rescan-check`, { method: 'POST' }).then(r => r.json());
+  if (res && res.book) {
+    currentBook = res.book;
+    if (typeof renderAll === 'function') renderAll();
+    st.textContent = `Check scan done: ${res.flagged} page(s) flagged in Check tab.`;
+  }
+}
+async function runMyanmarNormalize() {
+  if (!currentBook) return;
+  const st = document.getElementById('smartToolStatus');
+  st.textContent = 'Normalizing Myanmar Unicode...';
+  const res = await fetch(`/api/books/${currentBook.id}/normalize-myanmar`, { method: 'POST' }).then(r => r.json());
+  if (res && res.book) {
+    currentBook = res.book;
+    if (typeof renderAll === 'function') renderAll();
+    st.textContent = `Normalized ${res.changed_blocks} block(s) to canonical Myanmar Unicode.`;
+  }
+}
+let _rhCandidates = [];
+async function openRunningHeadsModal() {
+  if (!currentBook) return;
+  document.getElementById('runningHeadsModal').style.display = 'flex';
+  const box = document.getElementById('runningHeadsList');
+  box.textContent = 'Scanning book headers and footers...';
+  const res = await fetch(`/api/books/${currentBook.id}/running-heads`).then(r => r.json());
+  _rhCandidates = res.candidates || [];
+  if (!_rhCandidates.length) {
+    box.innerHTML = '<div style="color:#666;padding:8px;">No repeating headers/footers detected yet (need 3+ OCR pages).</div>';
+    return;
+  }
+  box.innerHTML = _rhCandidates.map((c, i) => `
+    <label style="display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid #f1f5f9;cursor:pointer;">
+      <input type="checkbox" class="rh-cb" data-idx="${i}" ${c.already_excluded ? '' : 'checked'}>
+      <span style="flex:1;">${c.label.replace(/</g,'&lt;')}</span>
+      <span style="font-size:11px;color:#64748b;white-space:nowrap;">${c.position} · ${c.count} pages</span>
+    </label>
+  `).join('');
+}
+async function applySelectedRunningHeads() {
+  if (!currentBook) return;
+  const pats = [];
+  let exclNums = false;
+  document.querySelectorAll('.rh-cb:checked').forEach(cb => {
+    const item = _rhCandidates[parseInt(cb.dataset.idx, 10)];
+    if (!item) return;
+    if (item.is_page_num) exclNums = true;
+    else pats.push(item.pattern);
+  });
+  const res = await fetch(`/api/books/${currentBook.id}/apply-running-heads`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ patterns: pats, exclude_page_nums: exclNums })
+  }).then(r => r.json());
+  document.getElementById('runningHeadsModal').style.display = 'none';
+  if (res && res.book) {
+    currentBook = res.book;
+    if (typeof renderAll === 'function') renderAll();
+    document.getElementById('smartToolStatus').textContent = `Excluded ${res.excluded_blocks} header/footer block(s) across the book.`;
+  }
+}
+</script>
+
+
+<div id="findReplaceModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:65;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:12px;width:540px;max-width:94vw;padding:20px 22px;box-shadow:0 16px 40px rgba(0,0,0,.22);">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <h3 style="margin:0;font-size:16px;">Global Find &amp; Replace (စာအုပ်တစ်အုပ်လုံး)</h3>
+      <button class="btn" onclick="closeFindReplaceModal()">Close</button>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px;">
+      <input id="frFind" type="text" placeholder="ရှာလိုသော စာသား (ဥပမာ ပဋ္ဌမ)" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;">
+      <input id="frReplace" type="text" placeholder="အစားထိုးမည့် စာသား (ဥပမာ ပဌမ)" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;">
+    </div>
+    <div id="frPreviewBox" style="max-height:160px;overflow-y:auto;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px;font-size:12px;color:#334155;margin-bottom:12px;">
+      စာသားထည့်ပြီး Preview နှိပ်စစ်ကြည့်နိုင်ပါသည်။
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;">
+      <button class="btn" onclick="runFindReplace(true)">Preview Matches</button>
+      <button class="btn btn-primary" onclick="runFindReplace(false)">Replace All</button>
+    </div>
+  </div>
+</div>
+
+
+<div id="spellCheckModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:66;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:12px;width:660px;max-width:95vw;max-height:88vh;display:flex;flex-direction:column;padding:20px 22px;box-shadow:0 16px 40px rgba(0,0,0,.22);">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <h3 style="margin:0;font-size:16px;">Burmese Spell Check (Review)</h3>
+        <span id="scEngineBadge" style="display:none;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:600;"></span>
+      </div>
+      <button class="btn" onclick="closeSpellCheckModal()">Close</button>
+    </div>
+    <div style="font-size:12px;color:#475569;margin-bottom:10px;line-height:1.45;">
+      <b>saturngod/myanmar_spelling_checker</b> ဖြင့် စစ်ဆေးပေးပါသည်။ ပါဠိစကားလုံး (ဆင့်စာ / ပါဠိဝိဘတ်) များကို <b>[Pāḷi?]</b> တံဆိပ်ပြပြီး အလိုအလျောက် မပြင်ဘဲ ချန်လှပ်ထားပါသည်။
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px 12px;margin-bottom:10px;">
+      <div style="display:flex;align-items:center;gap:14px;font-size:12.5px;">
+        <label style="cursor:pointer;"><input type="radio" name="scScope" value="page" checked> Current Page (p.<span id="scCurPageLabel">1</span>)</label>
+        <label style="cursor:pointer;"><input type="radio" name="scScope" value="book"> All Done Pages (up to 80)</label>
+      </div>
+      <button class="btn btn-primary" onclick="runSpellCheckScan()">Scan Spelling</button>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:8px;">
+      <div id="scStatus" style="font-size:12px;color:#334155;">Scan Spelling ကို နှိပ်၍ စတင်စစ်ဆေးပါ။</div>
+      <div style="display:flex;gap:6px;">
+        <button class="btn" style="font-size:11.5px;padding:4px 8px;" onclick="toggleAllSpellCheck(true)">Select All</button>
+        <button class="btn" style="font-size:11.5px;padding:4px 8px;" onclick="toggleAllSpellCheck(false)">Deselect All</button>
+      </div>
+    </div>
+    <div id="scList" style="flex:1;min-height:160px;max-height:360px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;background:#fff;margin-bottom:12px;">
+      <div style="padding:18px;text-align:center;color:#94a3b8;font-size:12.5px;">အကြံပြုချက်များ ဤနေရာတွင် ပေါ်လာပါမည်။</div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button class="btn" onclick="closeSpellCheckModal()">Cancel</button>
+      <button id="scApplyBtn" class="btn btn-primary" onclick="applySpellCheckChanges()" disabled>Apply Selected Changes</button>
+    </div>
+  </div>
+</div>
+
+
+<div id="geminiModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:68;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:12px;width:480px;max-width:94vw;padding:20px 22px;box-shadow:0 16px 40px rgba(0,0,0,.22);">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <h3 style="margin:0;font-size:16px;">✨ Gemini API — Context Spell Check</h3>
+      <button class="btn" onclick="closeGeminiModal()">Close</button>
+    </div>
+    <p style="font-size:12px;color:#475569;margin:0 0 12px;line-height:1.5;">
+      Google AI Studio (<b>aistudio.google.com</b>) မှ Gemini API Key ကို ထည့်ထားပါက မြန်မာ + ပါဠိ + နိဿယ ဝါကျအဆက်အစပ်အတိုင်း တိကျစွာ စစ်ဆေးပေးပါမည်။ (Key ကို သင့်စက်ထဲတွင်သာ သိမ်းဆည်းပါမည်။)
+    </p>
+    <div style="margin-bottom:10px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;gap:6px;">
+        <div id="geminiKeyStatus" style="font-size:11.5px;color:#0f766e;font-weight:600;"></div>
+        <button type="button" id="btnDeleteGeminiKey" class="btn btn-danger" style="display:none;padding:2px 8px;font-size:11px;" onclick="deleteGeminiKey()">Delete Key</button>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <input id="geminiApiKeyInput" type="password" placeholder="AIzaSy... / AQ... (အသစ်ထည့်ရန် သို့မဟုတ် ပြောင်းရန်)" style="flex:1;padding:8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;" onchange="loadLiveGeminiModels(true)">
+        <button type="button" class="btn" style="padding:4px 8px;font-size:12px;" onclick="toggleGeminiKeyVisibility()" title="Key ပြ/ဖျောက်">👁</button>
+        <button type="button" class="btn" onclick="loadLiveGeminiModels(true)" title="API Key ဖြင့် ရနိုင်သည့် Model များ စစ်ဆေးရန်">Load Models</button>
+      </div>
+    </div>
+    <div style="margin-bottom:14px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+        <label style="font-size:12px;font-weight:600;">Model (Auto-ranked for Spell Check)</label>
+        <span id="geminiModelInfo" style="font-size:11px;color:#475569;"></span>
+      </div>
+      <select id="geminiModelSelect" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;">
+        <option value="gemini-2.5-flash">gemini-2.5-flash (Default)</option>
+      </select>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button class="btn" onclick="closeGeminiModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="saveGeminiModal()">Save</button>
+    </div>
+  </div>
+</div>
+
+
+<div id="aboutModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:69;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:12px;width:560px;max-width:95vw;max-height:88vh;overflow-y:auto;padding:22px 24px;box-shadow:0 16px 40px rgba(0,0,0,.22);">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <div>
+        <h3 style="margin:0;font-size:17px;">Surya Burmese OCR Remote Studio</h3>
+        <div style="font-size:11.5px;color:#64748b;margin-top:2px;">Cloud T4 GPU + Lightweight Local Proofreading Studio</div>
+      </div>
+      <button class="btn" onclick="closeAboutModal()">Close</button>
+    </div>
+
+    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px;margin-bottom:12px;font-size:12.5px;line-height:1.6;color:#334155;">
+      <div style="font-weight:700;color:#0f172a;margin-bottom:4px;">ရည်ရွယ်ချက် (Purpose)</div>
+      Local PC များတွင် RAM နှင့် GPU အရင်းအမြစ် နည်းပါးသဖြင့် ကြီးမားသော မြန်မာ၊ ပါဠိ နှင့် နိဿယ PDF စာအုပ်များကို OCR ဖတ်ရှုရာ၌ အခက်အခဲရှိသူများအတွက် <b>Cloud GPU (Google Colab / Kaggle T4)</b> စနစ်ကို ချိတ်ဆက်အသုံးပြုပြီး လိုအပ်သူတိုင်း အဆင်ပြေလွယ်ကူစွာ စာအုပ်ဒစ်ဂျစ်တယ် ပြုလုပ်နိုင်ရန် ရည်ရွယ်တည်ဆောက်ထားခြင်း ဖြစ်ပါသည်။
+    </div>
+
+    <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:12px;margin-bottom:12px;font-size:12.5px;line-height:1.6;color:#14532d;">
+      <div style="font-weight:700;margin-bottom:4px;">အခြေခံ ဒီဇိုင်းနှင့် AI Agent ပူးပေါင်းတည်ဆောက်မှု</div>
+      ဤ Studio ၏ Workspace ပုံစံနှင့် အဓိကအယူအဆများကို <b>Saturngod ၏ PDFlah</b> ကို အခြေခံ၍ ယူသုံးထားခြင်း ဖြစ်ပါသည်။ Remote Cloud GPU စနစ်၊ Smart Book Tools၊ Word/EPUB Export နှင့် Burmese/Pāḷi Spell Check စနစ်များကို <b>AI Agent</b> ၏ အကူအညီဖြင့် ပူးပေါင်းရေးသား တည်ဆောက်ထားပါသည်။
+    </div>
+
+    <div style="border:1px solid #e2e8f0;border-radius:8px;padding:12px;font-size:12.5px;line-height:1.65;">
+      <div style="font-weight:700;color:#0f172a;margin-bottom:6px;">မူရင်း Models နှင့် ကျေးဇူးတင်လွှာ (Credits &amp; Links)</div>
+      <ul style="margin:0;padding-left:18px;color:#334155;">
+        <li><b>UI &amp; Workflow Inspiration:</b> Saturngod — <b>PDFlah</b></li>
+        <li><b>Burmese / Pāḷi OCR Model:</b> <a href="https://huggingface.co/pndaza/surya-ocr-burmese-8bit-GGUF" target="_blank" rel="noopener" style="color:#2563eb;">pndaza/surya-ocr-burmese-8bit-GGUF</a></li>
+        <li><b>Burmese Spell Check Model:</b> <a href="https://huggingface.co/saturngod/myanmar_spelling_checker" target="_blank" rel="noopener" style="color:#2563eb;">saturngod/myanmar_spelling_checker</a></li>
+        <li><b>Burmese Word Dictionary:</b> <a href="https://github.com/myanmartools/myanmar-words" target="_blank" rel="noopener" style="color:#2563eb;">myanmartools/myanmar-words</a></li>
+        <li><b>Project GitHub:</b> <a href="https://github.com/uzinlay85/surya-burmese-ocr-remote-studio-github" target="_blank" rel="noopener" style="color:#2563eb;">uzinlay85/surya-burmese-ocr-remote-studio-github</a></li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<div id="spellPopover" class="sc-popover" style="display:none;"></div>
+<div class="toast-bar" id="toastBar"></div>
+</body>
+</html>
