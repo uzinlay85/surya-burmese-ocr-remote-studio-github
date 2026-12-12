@@ -74,6 +74,14 @@
     flex: 1; display: grid; grid-template-columns: 225px 1fr 1fr 270px;
     gap: 10px; padding: 10px; overflow: hidden;
   }
+
+  .workspace.hide-left { grid-template-columns: 1fr 1fr 270px; }
+  .workspace.hide-right { grid-template-columns: 225px 1fr 1fr; }
+  .workspace.hide-left.hide-right { grid-template-columns: 1fr 1fr; }
+  .workspace.hide-left > .pane:nth-child(1) { display: none; }
+  .workspace.hide-right > .pane:nth-child(4) { display: none; }
+  .btn-toggle-on { background: var(--accent-soft); color: var(--accent); border-color: #93c5fd; }
+
   .pane {
     background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
     display: flex; flex-direction: column; overflow: hidden; min-height: 0;
@@ -238,6 +246,9 @@
     <div class="prog-label" id="progLabel">Reading 0 of 0</div>
     <div class="prog-bar"><div class="prog-fill" id="progFill"></div></div>
   </div>
+  <button class="btn btn-toggle-on" id="btnTogglePages" style="display:none;" title="ဘယ်ဘက် Pages စာရင်း ဖွင့်/ပိတ်" onclick="togglePane('left')">◧ Pages</button>
+  <button class="btn btn-toggle-on" id="btnToggleInsp" style="display:none;" title="ညာဘက် Inspector ဖွင့်/ပိတ်" onclick="togglePane('right')">◨ Inspector</button>
+  <button class="btn" id="btnToggleFocus" style="display:none;" title="စာတိုက်ဆိုင်ရန် PDF + Result နှစ်ကော်လံ အပြည့်ကြည့်ရန် (F)" onclick="toggleFocusMode()">⛶ Focus</button>
   <button class="btn" id="btnUndo" style="display:none;" title="Undo (Ctrl+Z)" onclick="undoAction()">↶ Undo</button>
   <button class="btn" id="btnRedo" style="display:none;" title="Redo (Ctrl+Shift+Z)" onclick="redoAction()">↷ Redo</button>
   <button class="btn" id="btnModels" onclick="openModelsModal()">Colab GPU URL</button>
@@ -289,7 +300,7 @@
   <!-- Column 2: PDF Viewer -->
   <div class="pane">
     <div class="pane-head">
-      <span class="pane-title" id="pdfTitle">PDF · page 1</span>
+      <div style="display:flex;align-items:center;gap:4px;"><button class="btn" style="padding:2px 6px;font-size:11px;" title="Previous page (↑)" onclick="stepPage(-1)">◀</button><span class="pane-title" id="pdfTitle">PDF · page 1</span><button class="btn" style="padding:2px 6px;font-size:11px;" title="Next page (↓)" onclick="stepPage(1)">▶</button></div>
       <div style="display:flex;align-items:center;gap:6px;font-size:12px;">
         <label style="cursor:pointer;margin-right:4px;"><input type="checkbox" id="chkBlocks" checked onchange="renderPdfOverlays()"/> Show blocks</label>
         <button class="btn zoom-btn-active" id="btnFitPage" style="padding:2px 7px;font-size:11px;" title="စာမျက်နှာတစ်ခုလုံး အပြည့်ကြည့်ရန်" onclick="setZoomMode('page')">Fit</button>
@@ -552,6 +563,10 @@ function showWorkspace(yes) {
   document.getElementById('progWrap').style.display = yes ? 'flex' : 'none';
   document.getElementById('btnPause').style.display = yes ? 'inline-flex' : 'none';
   document.getElementById('exportWrap').style.display = yes ? 'block' : 'none';
+  document.getElementById('btnTogglePages').style.display = yes ? 'inline-flex' : 'none';
+  document.getElementById('btnToggleInsp').style.display = yes ? 'inline-flex' : 'none';
+  document.getElementById('btnToggleFocus').style.display = yes ? 'inline-flex' : 'none';
+  if (yes) applyWorkspaceLayout();
   document.getElementById('btnUndo').style.display = yes ? 'inline-flex' : 'none';
   document.getElementById('btnRedo').style.display = yes ? 'inline-flex' : 'none';
   if (!yes) {
@@ -1882,6 +1897,62 @@ document.addEventListener('click', (e) => {
   const pop = document.getElementById('spellPopover');
   if (pop && pop.style.display === 'block' && !pop.contains(e.target) && !e.target.classList.contains('sc-mark')) {
     closeSpellPopover();
+  }
+});
+
+
+let _hideLeft = localStorage.getItem('studio_hide_left') === '1';
+let _hideRight = localStorage.getItem('studio_hide_right') === '1';
+
+function applyWorkspaceLayout() {
+  const ws = document.getElementById('workspaceView');
+  if (!ws) return;
+  ws.classList.toggle('hide-left', _hideLeft);
+  ws.classList.toggle('hide-right', _hideRight);
+  const bL = document.getElementById('btnTogglePages');
+  const bR = document.getElementById('btnToggleInsp');
+  const bF = document.getElementById('btnToggleFocus');
+  if (bL) bL.classList.toggle('btn-toggle-on', !_hideLeft);
+  if (bR) bR.classList.toggle('btn-toggle-on', !_hideRight);
+  if (bF) bF.classList.toggle('btn-toggle-on', _hideLeft && _hideRight);
+  if (typeof renderPdfOverlays === 'function') {
+    setTimeout(renderPdfOverlays, 60);
+  }
+}
+
+function togglePane(side) {
+  if (side === 'left') _hideLeft = !_hideLeft;
+  else if (side === 'right') _hideRight = !_hideRight;
+  localStorage.setItem('studio_hide_left', _hideLeft ? '1' : '0');
+  localStorage.setItem('studio_hide_right', _hideRight ? '1' : '0');
+  applyWorkspaceLayout();
+}
+
+function toggleFocusMode() {
+  const inFocus = _hideLeft && _hideRight;
+  _hideLeft = !inFocus;
+  _hideRight = !inFocus;
+  localStorage.setItem('studio_hide_left', _hideLeft ? '1' : '0');
+  localStorage.setItem('studio_hide_right', _hideRight ? '1' : '0');
+  applyWorkspaceLayout();
+}
+
+function stepPage(delta) {
+  if (!currentBook || !(currentBook.pages || []).length) return;
+  const maxP = currentBook.pages.length;
+  const next = Math.max(1, Math.min(maxP, (currentPageNum || 1) + delta));
+  if (next !== currentPageNum) selectPage(next);
+}
+
+document.addEventListener('keydown', (e) => {
+  const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+  if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'f' || e.key === 'F') {
+    const ws = document.getElementById('workspaceView');
+    if (ws && ws.style.display !== 'none') {
+      e.preventDefault();
+      toggleFocusMode();
+    }
   }
 });
 
