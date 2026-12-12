@@ -230,7 +230,7 @@
 .sc-chip:hover { background:#fef2f2; }
 .res-block.has-sc { border-left: 3px solid #ef4444; background: #fffafa; }
 .sc-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:7px 10px; margin-bottom:10px; font-size:12px; }
-.sc-popover { position:fixed; z-index:80; background:#fff; border:1px solid #cbd5e1; border-radius:10px; box-shadow:0 10px 28px rgba(0,0,0,.18); padding:10px 12px; width:270px; font-size:12.5px; }
+.sc-popover { position:fixed; z-index:80; background:#fff; border:1px solid #cbd5e1; border-radius:10px; box-shadow:0 10px 28px rgba(0,0,0,.18); padding:10px 12px; width:320px; font-size:12.5px; }
 
 </style>
 </head>
@@ -1942,18 +1942,23 @@ function openSpellPopover(ev, idx) {
       <span style="font-weight:600;color:#b91c1c;">${esc(s.original)} ${paliBadge}</span>
       <button type="button" style="border:none;background:none;cursor:pointer;font-size:14px;color:#64748b;" onclick="closeSpellPopover()">✕</button>
     </div>
-    <button type="button" class="btn btn-primary" style="width:100%;justify-content:center;font-size:12px;margin-bottom:6px;" onclick="acceptSpellSuggestion(${idx})">ပြင်ရန် → ${esc(s.suggested)}</button>
-    <div style="display:flex;gap:4px;margin-bottom:6px;">
-      <input id="scCustomInput" type="text" value="${esc(s.original)}" style="flex:1;padding:4px 6px;border:1px solid #cbd5e1;border-radius:5px;font-size:12px;" onkeydown="if(event.key==='Enter') applyCustomSpell(${idx})">
-      <button type="button" class="btn" style="padding:4px 8px;font-size:11.5px;" onclick="applyCustomSpell(${idx})">Apply</button>
+    <div style="display:flex;gap:5px;margin-bottom:6px;">
+      <button type="button" class="btn btn-primary" style="flex:1;justify-content:center;font-size:12px;" onclick="acceptSpellSuggestion(${idx})">ဒီနေရာ → ${esc(s.suggested)}</button>
+      <button type="button" class="btn" style="padding:4px 8px;font-size:11.5px;border-color:#2563eb;color:#1d4ed8;font-weight:600;" onclick="acceptSpellAllBook(${idx})" title="ဤစကားလုံးကို စာအုပ်တစ်အုပ်လုံးတွင် ပြင်ရန်">တစ်အုပ်လုံး</button>
     </div>
-    <div style="display:flex;justify-content:flex-end;">
-      <button type="button" class="btn" style="padding:3px 8px;font-size:11px;color:#475569;" onclick="ignoreSpellSuggestion(${idx})">Ignore (မှန်သည်)</button>
+    <div style="display:flex;gap:4px;margin-bottom:7px;">
+      <input id="scCustomInput" type="text" value="${esc(s.original)}" style="flex:1;min-width:0;padding:4px 6px;border:1px solid #cbd5e1;border-radius:5px;font-size:12px;" onkeydown="if(event.key==='Enter') applyCustomSpell(${idx})">
+      <button type="button" class="btn" style="padding:4px 7px;font-size:11.5px;" onclick="applyCustomSpell(${idx})" title="ဒီနေရာတစ်ခုတည်း ပြင်ရန်">Apply</button>
+      <button type="button" class="btn" style="padding:4px 7px;font-size:11.5px;border-color:#2563eb;color:#1d4ed8;" onclick="applyCustomSpellAllBook(${idx})" title="ရိုက်ထည့်ထားသည့်အတိုင်း စာအုပ်တစ်အုပ်လုံး ပြင်ရန်">All</button>
+    </div>
+    <div style="display:flex;justify-content:space-between;gap:5px;">
+      <button type="button" class="btn" style="padding:3px 8px;font-size:11px;color:#475569;" onclick="ignoreSpellSuggestion(${idx})">Ignore (ဒီနေရာ)</button>
+      <button type="button" class="btn" style="padding:3px 8px;font-size:11px;color:#475569;" onclick="ignoreSpellAllBook(${idx})">Ignore All (တစ်အုပ်လုံး)</button>
     </div>
   `;
   pop.style.display = 'block';
   const rect = ev.target.getBoundingClientRect();
-  const left = Math.min(window.innerWidth - 285, Math.max(12, rect.left));
+  const left = Math.min(window.innerWidth - 335, Math.max(12, rect.left));
   const top = Math.min(window.innerHeight - 170, rect.bottom + 6);
   pop.style.left = left + 'px';
   pop.style.top = top + 'px';
@@ -2005,6 +2010,57 @@ function ignoreSpellSuggestion(idx) {
   closeSpellPopover();
   renderResult();
 }
+
+function _removeWordFromSpellMaps(originalWord) {
+  _spellSuggestions = _spellSuggestions.filter(item => item.original !== originalWord);
+  if (_bookSpellScanned) {
+    for (const pKey of Object.keys(_bookSpellMap)) {
+      _bookSpellMap[pKey] = (_bookSpellMap[pKey] || []).filter(item => item.original !== originalWord);
+    }
+    _spellSuggestions = _bookSpellMap[currentPageNum] || [];
+  }
+}
+
+async function _applyWholeBookSpell(originalWord, replacement) {
+  if (!currentBook || !originalWord || !replacement || originalWord === replacement) return;
+  try {
+    const res = await api(`/api/books/${currentBook.id}/find-replace`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ find: originalWord, replace: replacement, preview: false }),
+    });
+    currentBook = await api(`/api/books/${currentBook.id}`);
+    _removeWordFromSpellMaps(originalWord);
+    closeSpellPopover();
+    _lastListKey = '';
+    renderAll();
+    showToast(`✓ စာအုပ်တစ်အုပ်လုံး "${originalWord}" → "${replacement}" (${res.matches || 0} နေရာ) ပြင်ပြီးပါပြီ`, 3500);
+  } catch (err) {
+    showToast('Error: ' + (err.message || err));
+  }
+}
+
+function acceptSpellAllBook(idx) {
+  const s = _spellSuggestions[idx];
+  if (s) _applyWholeBookSpell(s.original, s.suggested);
+}
+
+function applyCustomSpellAllBook(idx) {
+  const s = _spellSuggestions[idx];
+  const inp = document.getElementById('scCustomInput');
+  if (s && inp) _applyWholeBookSpell(s.original, inp.value.trim());
+}
+
+function ignoreSpellAllBook(idx) {
+  const s = _spellSuggestions[idx];
+  if (!s) return;
+  const orig = s.original;
+  _removeWordFromSpellMaps(orig);
+  closeSpellPopover();
+  renderResult();
+  showToast(`"${orig}" ကို စာအုပ်တစ်အုပ်လုံးတွင် မှန်သည်ဟု မှတ်သားပြီးပါပြီ`);
+}
+
 
 document.addEventListener('click', (e) => {
   const pop = document.getElementById('spellPopover');
