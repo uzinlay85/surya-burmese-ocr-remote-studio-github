@@ -33,7 +33,7 @@ _MY_SYLLABLE_RE = re.compile(
     r"(?:\u1039[\u1000-\u1021])?"
     r"[\u103B-\u103E]*"
     r"[\u102B-\u1038]*"
-    r"(?:[\u1000-\u1021]\u103A[\u1037\u1038]?)*)"
+    r"(?:[\u1000-\u1021][\u1037\u1038]*\u103A[\u1037\u1038]*)*)"
 )
 
 # Common Burmese OCR visual confusions (character-level swaps)
@@ -267,8 +267,15 @@ def _check_text_enhanced(
         for si, syl in enumerate(sylls):
             if len(syl) < 2:
                 continue
-            exact = _SYMSPELL.lookup(syl, Verbosity.TOP, max_edit_distance=0)
-            if exact:
+            syl_variants = {syl}
+            if "\u1037\u103A" in syl:
+                syl_variants.add(syl.replace("\u1037\u103A", "\u103A\u1037"))
+            if "\u103A\u1037" in syl:
+                syl_variants.add(syl.replace("\u103A\u1037", "\u1037\u103A"))
+            if "\u1009" in syl and "\u103A" in syl:
+                for v in list(syl_variants):
+                    syl_variants.add(v.replace("\u1009", "\u1025"))
+            if any(_SYMSPELL.lookup(v, Verbosity.TOP, max_edit_distance=0) for v in syl_variants):
                 continue
             ocr_cand = _best_ocr_confusion_syllable(syl)
             if ocr_cand:
