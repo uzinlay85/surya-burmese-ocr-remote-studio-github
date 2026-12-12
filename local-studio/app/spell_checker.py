@@ -361,7 +361,7 @@ def scan_book_spelling(
 # Gemini API Context-Aware Burmese & Pali OCR Proofreader
 # ---------------------------------------------------------------------------
 
-_DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+_DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 
 def load_gemini_config(cache_root: Path) -> dict:
@@ -509,9 +509,33 @@ def gemini_check_pages(
         "If there are no genuine errors, return [].\n\nDATA:\n"
     )
 
+    fallback_models: Optional[List[str]] = None
     for batch in batches:
         prompt = sys_prompt + json.dumps(batch, ensure_ascii=False)
-        items = _call_gemini_json(api_key, model, prompt)
+        try:
+            items = _call_gemini_json(api_key, model, prompt)
+        except RuntimeError as err:
+            if "HTTP 404" not in str(err):
+                raise
+            if fallback_models is None:
+                try:
+                    live = list_gemini_models(cache_root, api_key=api_key)
+                    fallback_models = [m["id"] for m in live.get("models") or [] if m.get("id") != model]
+                except Exception:
+                    fallback_models = []
+            items = None
+            for cand_m in fallback_models:
+                try:
+                    items = _call_gemini_json(api_key, cand_m, prompt)
+                    model = cand_m
+                    save_gemini_config(cache_root, api_key, model)
+                    break
+                except RuntimeError as err2:
+                    if "HTTP 404" in str(err2):
+                        continue
+                    raise
+            if items is None:
+                raise err
         for it in items:
             if not isinstance(it, dict):
                 continue
@@ -573,7 +597,7 @@ def _score_gemini_model_for_proofreading(model_id: str) -> tuple:
         tier = 2
     else:
         tier = 1
-    return (tier, ver, 0 if is_latest_alias else 1, 0 if is_exp else 1, model_id)
+    return (0 if is_exp else 1, ver, tier, 0 if is_latest_alias else 1, model_id)
 
 
 def list_gemini_models(cache_root: Path, api_key: str = "") -> dict:
