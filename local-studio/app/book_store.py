@@ -593,6 +593,12 @@ class BookManager:
                 return None
             res = global_find_replace(book, find_text, replace_text, preview_only=preview_only)
             if not preview_only and res.get("replaced"):
+                sess = book.get("spellcheck_session")
+                if sess and isinstance(sess.get("suggestions"), list):
+                    before = len(sess["suggestions"])
+                    sess["suggestions"] = [s for s in sess["suggestions"] if s.get("original") != find_text]
+                    removed = before - len(sess["suggestions"])
+                    sess["fixed_count"] = int(sess.get("fixed_count") or 0) + max(removed, int(res.get("matches") or 0))
                 self._save(book_id)
             return res
 
@@ -602,7 +608,20 @@ class BookManager:
             if not book:
                 return None
             book_copy = copy.deepcopy(book)
-        return scan_book_spelling(book_copy, self.root_dir, page_num=page_num)
+        res = scan_book_spelling(book_copy, self.root_dir, page_num=page_num)
+        if page_num is None:
+            with self._lock:
+                book = self._books.get(book_id)
+                if book:
+                    book["spellcheck_session"] = {
+                        "scanned": True,
+                        "engine": res.get("engine", "symspell_only"),
+                        "suggestions": res.get("suggestions", []),
+                        "last_page": 1,
+                        "fixed_count": 0,
+                    }
+                    self._save(book_id)
+        return res
 
     def apply_spellcheck_changes(self, book_id: str, items: List[dict]) -> Optional[dict]:
         with self._lock:
@@ -612,6 +631,8 @@ class BookManager:
             pages_by_num = {p.get("page_num"): p for p in book.get("pages", [])}
             applied = 0
             touched_pages = set()
+            applied_keys = set()
+            last_p = None
             for item in items or []:
                 pnum = item.get("page_num")
                 bidx = item.get("block_idx")
@@ -636,7 +657,18 @@ class BookManager:
                     p["edited"] = True
                     applied += 1
                     touched_pages.add(pnum)
+                    applied_keys.add((pnum, bidx, orig))
+                    last_p = pnum
             if applied:
+                sess = book.get("spellcheck_session")
+                if sess and isinstance(sess.get("suggestions"), list):
+                    sess["suggestions"] = [
+                        s for s in sess["suggestions"]
+                        if (s.get("page_num"), s.get("block_idx"), s.get("original")) not in applied_keys
+                    ]
+                    sess["fixed_count"] = int(sess.get("fixed_count") or 0) + applied
+                    if last_p is not None:
+                        sess["last_page"] = last_p
                 self._save(book_id)
             return {"ok": True, "applied": applied, "pages": len(touched_pages)}
 
@@ -656,5 +688,31 @@ class BookManager:
                     lst = book.setdefault("ignored_spell_spots", [])
                     if spot not in lst:
                         lst.append(spot)
+                sess = book.get("spellcheck_session")
+                if sess and isinstance(sess.get("suggestions"), list):
+                    if whole_book:
+                        sess["suggestions"] = [s for s in sess["suggestions"] if s.get("original") != w]
+                    elif page_num is not None and block_idx is not None:
+                        sess["suggestions"] = [
+                            s for s in sess["suggestions"]
+                            if not (s.get("page_num") == int(page_num) and s.get("block_idx") == int(block_idx) and s.get("original") == w)
+                        ]
+                    if page_num is not None:
+                        sess["last_page"] = int(page_num)
+                self._save(book_id)
+            return {"ok": True}
+
+    def update_spellcheck_session(self, book_id: str, last_page: Optional[int] = None, clear: bool = False) -> Optional[dict]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return None
+            if clear:
+                book.pop("spellcheck_session", None)
+                self._save(book_id)
+                return {"ok": True}
+            sess = book.get("spellcheck_session")
+            if sess and last_page is not None:
+                sess["last_page"] = max(1, int(last_page))
                 self._save(book_id)
             return {"ok": True}

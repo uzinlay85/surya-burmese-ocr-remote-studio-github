@@ -571,6 +571,7 @@ async function openBook(id) {
   currentBook = await api(`/api/books/${id}`);
   currentPageNum = 1;
   selectedBlockIdx = null;
+  syncSpellSessionFromBook();
   showWorkspace(true);
   renderAll();
   startPolling();
@@ -756,6 +757,8 @@ function selectPage(num) {
   selectedBlockIdx = null;
   if (spellCheckActive && _bookSpellScanned) {
     _spellSuggestions = _bookSpellMap[currentPageNum] || [];
+    _spellLastPage = currentPageNum;
+    saveSpellLastPage(currentPageNum);
   }
   renderPageList();
   renderCurrentPage();
@@ -890,9 +893,10 @@ function renderResult() {
     if (_bookSpellScanned) {
       const issuePages = getIssuePages();
       const totalIssues = issuePages.reduce((acc, p) => acc + ((_bookSpellMap[p] || []).length), 0);
+      const fixedTxt = _spellFixedCount ? ` · ပြင်ပြီး <b>${_spellFixedCount}</b>` : '';
       wholeInfo = issuePages.length
-        ? `<span style="color:#475569;">(တစ်အုပ်လုံး: စာမျက်နှာ <b>${issuePages.length}</b> ခု · <b>${totalIssues}</b> ခု ကျန်)</span>`
-        : `<span style="color:#15803d;font-weight:600;">(တစ်အုပ်လုံး စစ်ပြီး ✓)</span>`;
+        ? `<span style="color:#475569;">(တစ်အုပ်လုံး: စာမျက်နှာ <b>${issuePages.length}</b> ခု · <b>${totalIssues}</b> ခု ကျန်${fixedTxt})</span>`
+        : `<span style="color:#15803d;font-weight:600;">(တစ်အုပ်လုံး စစ်ပြီး ✓${fixedTxt})</span>`;
       navBtns = `<button class="btn" style="padding:3px 7px;font-size:11px;" onclick="jumpIssuePage(-1)" title="အမှားရှိသော ရှေ့စာမျက်နှာ">◀ Prev Issue</button><button class="btn btn-primary" style="padding:3px 7px;font-size:11px;" onclick="jumpIssuePage(1)" title="အမှားရှိသော နောက်စာမျက်နှာ">Next Issue ▶</button>`;
     }
     const msg = _spellLoading
@@ -1812,6 +1816,56 @@ let _spellEngine = '';
 let _activePopoverIdx = null;
 let _bookSpellScanned = false;
 let _bookSpellMap = {};
+let _spellFixedCount = 0;
+let _spellLastPage = 1;
+
+function updateSpellBtnBadge() {
+  const btn = document.getElementById('btnInlineSpell');
+  if (!btn) return;
+  if (_bookSpellScanned) {
+    const total = getIssuePages().reduce((acc, p) => acc + ((_bookSpellMap[p] || []).length), 0);
+    btn.textContent = total > 0 ? `Spell Check (${total})` : 'Spell Check ✓';
+  } else {
+    btn.textContent = 'Spell Check';
+  }
+}
+
+function syncSpellSessionFromBook() {
+  _bookSpellMap = {};
+  _bookSpellScanned = false;
+  _spellFixedCount = 0;
+  _spellLastPage = 1;
+  _spellSuggestions = [];
+  spellCheckActive = false;
+  const btn = document.getElementById('btnInlineSpell');
+  if (btn) btn.classList.remove('active');
+  const sess = currentBook && currentBook.spellcheck_session;
+  if (sess && sess.scanned) {
+    _bookSpellScanned = true;
+    _spellEngine = sess.engine || 'symspell_only';
+    _spellFixedCount = sess.fixed_count || 0;
+    _spellLastPage = sess.last_page || 1;
+    for (const s of (sess.suggestions || [])) {
+      const pn = s.page_num;
+      if (!_bookSpellMap[pn]) _bookSpellMap[pn] = [];
+      _bookSpellMap[pn].push(s);
+    }
+  }
+  updateSpellBtnBadge();
+}
+
+let _lastSavedSpellPageTimer = null;
+function saveSpellLastPage(pnum) {
+  if (!currentBook || !_bookSpellScanned) return;
+  clearTimeout(_lastSavedSpellPageTimer);
+  _lastSavedSpellPageTimer = setTimeout(() => {
+    api(`/api/books/${currentBook.id}/spellcheck/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ last_page: pnum }),
+    }).catch(() => {});
+  }, 400);
+}
 
 function getIssuePages() {
   return Object.keys(_bookSpellMap)
@@ -1841,6 +1895,7 @@ async function runWholeBookSpellCheck() {
       return;
     }
     _spellEngine = res.engine || 'symspell_only';
+    _spellFixedCount = 0;
     const all = res.suggestions || [];
     for (const s of all) {
       const pn = s.page_num;
@@ -1859,6 +1914,8 @@ async function runWholeBookSpellCheck() {
       } else {
         _spellSuggestions = _bookSpellMap[currentPageNum] || [];
       }
+      updateSpellBtnBadge();
+      saveSpellLastPage(currentPageNum);
       showToast(`စာအုပ်တစ်အုပ်လုံး: စာမျက်နှာ ${issuePages.length} ခုတွင် ${all.length} ခု တွေ့ရှိသည်`, 3500);
     }
   } catch (err) {
@@ -1919,15 +1976,33 @@ async function startInlineSpellCheck() {
   if (resultTab !== 'read') {
     await setResultTab('read');
   }
+  if (_bookSpellScanned) {
+    const issuePages = getIssuePages();
+    let target = _spellLastPage || currentPageNum;
+    if (!(_bookSpellMap[target] || []).length && issuePages.length) {
+      target = issuePages.find(p => p >= target) || issuePages[0];
+    }
+    if (target && target !== currentPageNum) {
+      selectPage(target);
+    } else {
+      _spellSuggestions = _bookSpellMap[currentPageNum] || [];
+      renderResult();
+    }
+    if (issuePages.length) {
+      showToast(`ယခင်စစ်ဆေးထားသည့်နေရာ (p.${currentPageNum}) မှ ဆက်လက်ပြင်ဆင်နိုင်ပါပြီ`, 3000);
+    }
+    return;
+  }
   await runInlineSpellCheck();
 }
 
 function stopInlineSpellCheck() {
   spellCheckActive = false;
-  _spellSuggestions = [];
+  if (!_bookSpellScanned) _spellSuggestions = [];
   closeSpellPopover();
   const btn = document.getElementById('btnInlineSpell');
   if (btn) btn.classList.remove('active');
+  updateSpellBtnBadge();
   renderResult();
 }
 
@@ -2026,7 +2101,9 @@ async function _applySingleSpellItem(idx, replacement) {
     });
     currentBook = await api(`/api/books/${currentBook.id}`);
     _spellSuggestions.splice(idx, 1);
+    _spellFixedCount += 1;
     if (_bookSpellScanned) _bookSpellMap[currentPageNum] = _spellSuggestions;
+    updateSpellBtnBadge();
     closeSpellPopover();
     _lastListKey = '';
     renderAll();
@@ -2083,6 +2160,8 @@ async function _applyWholeBookSpell(originalWord, replacement) {
     });
     currentBook = await api(`/api/books/${currentBook.id}`);
     _removeWordFromSpellMaps(originalWord);
+    _spellFixedCount += (res.matches || 1);
+    updateSpellBtnBadge();
     closeSpellPopover();
     _lastListKey = '';
     renderAll();
@@ -2108,6 +2187,7 @@ async function ignoreSpellAllBook(idx) {
   if (!s) return;
   const orig = s.original;
   _removeWordFromSpellMaps(orig);
+  updateSpellBtnBadge();
   closeSpellPopover();
   renderResult();
   if (currentBook) {

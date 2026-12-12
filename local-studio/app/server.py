@@ -332,6 +332,15 @@ def make_handler(manager: BookManager):
                     self._send_json(res or {"error": "Not found"}, status=200 if res is not None else 404)
                     return
 
+            if len(parts) == 5 and parts[0] == "api" and parts[1] == "books" and parts[3] == "spellcheck" and parts[4] == "session":
+                body = self._read_json_body()
+                res = manager.update_spellcheck_session(
+                    parts[2],
+                    last_page=body.get("last_page"),
+                    clear=bool(body.get("clear")),
+                )
+                self._send_json(res or {"error": "Not found"}, status=200 if res is not None else 404)
+                return
             if len(parts) == 5 and parts[0] == "api" and parts[1] == "books" and parts[3] == "spellcheck" and parts[4] == "ignore":
                 body = self._read_json_body()
                 res = manager.ignore_spelling(
