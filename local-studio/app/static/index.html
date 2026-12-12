@@ -384,6 +384,7 @@
           <button class="btn" style="justify-content:center;font-size:12px;" onclick="runCleanFalseHeadings()">Clean False Headings</button>
           <button class="btn" style="justify-content:center;font-size:12px;" onclick="openFindReplaceModal()">Global Find &amp; Replace…</button>
           <button class="btn" style="justify-content:center;font-size:12px;" onclick="runMyanmarNormalize()">Normalize Myanmar Unicode</button>
+          <button class="btn" style="justify-content:center;font-size:12px;" onclick="openSpellCheckModal()">Burmese Spell Check (Review)…</button>
         </div>
         <div id="smartToolStatus" style="font-size:11px;color:var(--muted);margin-top:6px;"></div>
       </div>
@@ -554,7 +555,7 @@ function showWorkspace(yes) {
 
 let _pollBusy = false;
 function _isAnyModalOpen() {
-  return ['exportModal', 'runningHeadsModal', 'modelsModal'].some(id => {
+  return ['exportModal', 'runningHeadsModal', 'modelsModal', 'findReplaceModal', 'spellCheckModal'].some(id => {
     const el = document.getElementById(id);
     return el && el.style.display === 'flex';
   });
@@ -1584,6 +1585,117 @@ async function togglePageAsChapter(pnum) {
   renderAll();
 }
 
+
+let _spellSuggestions = [];
+function openSpellCheckModal() {
+  const modal = document.getElementById('spellCheckModal');
+  if (!modal) return;
+  modal.style.display = 'flex';
+  const curPageEl = document.getElementById('scCurPageLabel');
+  if (curPageEl) curPageEl.textContent = currentPageNum || 1;
+}
+function closeSpellCheckModal() {
+  const modal = document.getElementById('spellCheckModal');
+  if (modal) modal.style.display = 'none';
+}
+async function runSpellCheckScan() {
+  if (!currentBook) return;
+  const scope = (document.querySelector('input[name="scScope"]:checked') || {}).value || 'page';
+  const statusEl = document.getElementById('scStatus');
+  const listEl = document.getElementById('scList');
+  const badgeEl = document.getElementById('scEngineBadge');
+  const applyBtn = document.getElementById('scApplyBtn');
+  if (statusEl) statusEl.innerHTML = 'စစ်ဆေးနေပါသည်… (ပထမဆုံးအကြိမ်ဆိုပါက 46 MB မော်ဒယ်ကို အလိုအလျောက် ဒေါင်းလုဒ်ဆွဲနေပါမည်)';
+  if (listEl) listEl.innerHTML = '';
+  if (applyBtn) applyBtn.disabled = true;
+  try {
+    const res = await api(`/api/books/${currentBook.id}/spellcheck`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ page_num: scope === 'page' ? currentPageNum : null }),
+    });
+    if (res.error) {
+      if (statusEl) statusEl.innerHTML = `<span style="color:#b91c1c;">Error: ${esc(res.error)}</span>`;
+      return;
+    }
+    _spellSuggestions = res.suggestions || [];
+    const eng = res.engine || 'symspell_only';
+    if (badgeEl) {
+      badgeEl.textContent = eng === 'kenlm+symspell' ? 'KenLM + SymSpell' : 'SymSpell';
+      badgeEl.style.display = 'inline-block';
+    }
+    if (!_spellSuggestions.length) {
+      if (statusEl) statusEl.innerHTML = '<span style="color:#15803d;font-weight:600;">✓ စာလုံးပေါင်း ပြင်ရန် အကြံပြုချက် မတွေ့ပါ။</span>';
+      if (listEl) listEl.innerHTML = '<div style="padding:16px;text-align:center;color:#64748b;">No spelling suggestions found for this selection.</div>';
+      return;
+    }
+    const paliCount = _spellSuggestions.filter(s => s.is_pali).length;
+    if (statusEl) {
+      statusEl.innerHTML = `စုစုပေါင်း <b>${_spellSuggestions.length}</b> ခု တွေ့ရှိသည်${paliCount ? ` (ပါဠိဟု ယူဆရသော <b>${paliCount}</b> ခုကို မူလအတိုင်း အမှန်ခြစ်ဖြုတ်ထားပါသည်)` : ''}`;
+    }
+    if (listEl) {
+      listEl.innerHTML = _spellSuggestions.map((s, idx) => {
+        const checked = s.is_pali ? '' : 'checked';
+        const paliTag = s.is_pali
+          ? '<span style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;border-radius:4px;padding:1px 5px;font-size:10.5px;font-weight:600;margin-left:6px;">[Pāḷi?]</span>'
+          : '';
+        return `
+          <label style="display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border-bottom:1px solid #e2e8f0;cursor:pointer;background:${s.is_pali ? '#fffbeb' : '#fff'};">
+            <input type="checkbox" class="sc-chk" data-idx="${idx}" ${checked} style="margin-top:3px;">
+            <div style="flex:1;min-width:0;">
+              <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:13px;">
+                <span style="font-size:11px;color:#64748b;font-weight:600;">p.${s.page_num}</span>
+                <span style="color:#b91c1c;text-decoration:line-through;">${esc(s.original)}</span>
+                <span style="color:#64748b;">→</span>
+                <span style="color:#15803d;font-weight:700;">${esc(s.suggested)}</span>
+                ${paliTag}
+              </div>
+              <div style="font-size:11.5px;color:#475569;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">…${esc(s.context || '')}…</div>
+            </div>
+          </label>`;
+      }).join('');
+    }
+    if (applyBtn) applyBtn.disabled = false;
+  } catch (err) {
+    if (statusEl) statusEl.innerHTML = `<span style="color:#b91c1c;">Error: ${esc(err.message || String(err))}</span>`;
+  }
+}
+function toggleAllSpellCheck(checked) {
+  document.querySelectorAll('#scList .sc-chk').forEach(el => { el.checked = !!checked; });
+}
+async function applySpellCheckChanges() {
+  if (!currentBook) return;
+  const selected = [];
+  document.querySelectorAll('#scList .sc-chk:checked').forEach(el => {
+    const idx = parseInt(el.getAttribute('data-idx'), 10);
+    if (!Number.isNaN(idx) && _spellSuggestions[idx]) {
+      selected.push(_spellSuggestions[idx]);
+    }
+  });
+  if (!selected.length) {
+    showToast('ပြင်ဆင်ရန် စာလုံး အနည်းဆုံး ၁ ခု ရွေးချယ်ပါ');
+    return;
+  }
+  const applyBtn = document.getElementById('scApplyBtn');
+  if (applyBtn) applyBtn.disabled = true;
+  try {
+    const res = await api(`/api/books/${currentBook.id}/spellcheck/apply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: selected }),
+    });
+    currentBook = await api(`/api/books/${currentBook.id}`);
+    _lastListKey = '';
+    renderAll();
+    closeSpellCheckModal();
+    showToast(`✓ စာလုံးပေါင်း ${res.applied || 0} နေရာ (စာမျက်နှာ ${res.pages || 0} ခု) ပြင်ဆင်ပြီးပါပြီ`, 3500);
+  } catch (err) {
+    showToast('Error applying spellcheck: ' + (err.message || err));
+  } finally {
+    if (applyBtn) applyBtn.disabled = false;
+  }
+}
+
 </script>
 
 <script>
@@ -1893,6 +2005,43 @@ async function applySelectedRunningHeads() {
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button class="btn" onclick="runFindReplace(true)">Preview Matches</button>
       <button class="btn btn-primary" onclick="runFindReplace(false)">Replace All</button>
+    </div>
+  </div>
+</div>
+
+
+<div id="spellCheckModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:66;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:12px;width:660px;max-width:95vw;max-height:88vh;display:flex;flex-direction:column;padding:20px 22px;box-shadow:0 16px 40px rgba(0,0,0,.22);">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <h3 style="margin:0;font-size:16px;">Burmese Spell Check (Review)</h3>
+        <span id="scEngineBadge" style="display:none;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:600;"></span>
+      </div>
+      <button class="btn" onclick="closeSpellCheckModal()">Close</button>
+    </div>
+    <div style="font-size:12px;color:#475569;margin-bottom:10px;line-height:1.45;">
+      <b>saturngod/myanmar_spelling_checker</b> ဖြင့် စစ်ဆေးပေးပါသည်။ ပါဠိစကားလုံး (ဆင့်စာ / ပါဠိဝိဘတ်) များကို <b>[Pāḷi?]</b> တံဆိပ်ပြပြီး အလိုအလျောက် မပြင်ဘဲ ချန်လှပ်ထားပါသည်။
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px 12px;margin-bottom:10px;">
+      <div style="display:flex;align-items:center;gap:14px;font-size:12.5px;">
+        <label style="cursor:pointer;"><input type="radio" name="scScope" value="page" checked> Current Page (p.<span id="scCurPageLabel">1</span>)</label>
+        <label style="cursor:pointer;"><input type="radio" name="scScope" value="book"> All Done Pages (up to 80)</label>
+      </div>
+      <button class="btn btn-primary" onclick="runSpellCheckScan()">Scan Spelling</button>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:8px;">
+      <div id="scStatus" style="font-size:12px;color:#334155;">Scan Spelling ကို နှိပ်၍ စတင်စစ်ဆေးပါ။</div>
+      <div style="display:flex;gap:6px;">
+        <button class="btn" style="font-size:11.5px;padding:4px 8px;" onclick="toggleAllSpellCheck(true)">Select All</button>
+        <button class="btn" style="font-size:11.5px;padding:4px 8px;" onclick="toggleAllSpellCheck(false)">Deselect All</button>
+      </div>
+    </div>
+    <div id="scList" style="flex:1;min-height:160px;max-height:360px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;background:#fff;margin-bottom:12px;">
+      <div style="padding:18px;text-align:center;color:#94a3b8;font-size:12.5px;">အကြံပြုချက်များ ဤနေရာတွင် ပေါ်လာပါမည်။</div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button class="btn" onclick="closeSpellCheckModal()">Cancel</button>
+      <button id="scApplyBtn" class="btn btn-primary" onclick="applySpellCheckChanges()" disabled>Apply Selected Changes</button>
     </div>
   </div>
 </div>

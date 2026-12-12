@@ -290,6 +290,7 @@ def make_handler(manager: BookManager):
                     self._send_json(res or {"error": "Not found"}, 200 if res else 404)
                     return
                 if action == "find-replace":
+                    body = self._read_json_body()
                     res = manager.find_replace_book(
                         book_id,
                         body.get("find", ""),
@@ -299,6 +300,7 @@ def make_handler(manager: BookManager):
                     self._send_json(res or {"error": "Not found"}, 200 if res else 404)
                     return
                 if action == "apply-similar-heading":
+                    body = self._read_json_body()
                     res = manager.apply_heading_kind_like_this(book_id, body.get("signature", ""), body.get("kind", "Heading"))
                     self._send_json(res or {"error": "Not found"}, 200 if res else 404)
                     return
@@ -311,6 +313,30 @@ def make_handler(manager: BookManager):
                     )
                     self._send_json(res or {"error": "Not found"}, status=200 if res else 404)
                     return
+
+                if action == "spellcheck":
+                    body = self._read_json_body()
+                    pnum = body.get("page_num")
+                    if pnum is not None:
+                        pnum = int(pnum)
+                    try:
+                        res = manager.spellcheck_book(book_id, page_num=pnum)
+                    except Exception as exc:
+                        self._send_json({"error": str(exc)}, status=500)
+                        return
+                    self._send_json(res or {"error": "Not found"}, status=200 if res is not None else 404)
+                    return
+                if action == "spellcheck-apply":
+                    body = self._read_json_body()
+                    res = manager.apply_spellcheck_changes(book_id, body.get("items") or [])
+                    self._send_json(res or {"error": "Not found"}, status=200 if res is not None else 404)
+                    return
+
+            if len(parts) == 5 and parts[0] == "api" and parts[1] == "books" and parts[3] == "spellcheck" and parts[4] == "apply":
+                body = self._read_json_body()
+                res = manager.apply_spellcheck_changes(parts[2], body.get("items") or [])
+                self._send_json(res or {"error": "Not found"}, status=200 if res is not None else 404)
+                return
 
             # /api/books/<id>/pages/<num>/read_again | update
             if len(parts) == 6 and parts[0] == "api" and parts[1] == "books" and parts[3] == "pages":

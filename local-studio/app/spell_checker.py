@@ -1,0 +1,170 @@
+"""Burmese Spelling Checker integration powered by saturngod/myanmar_spelling_checker (KenLM + SymSpell)."""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+_INIT_LOCK = threading.Lock()
+_CORRECTOR = None
+_SYMSPELL = None
+_ENGINE_MODE = "uninitialized"  # "kenlm+symspell" | "symspell_only"
+_MODEL_DIR: Optional[Path] = None
+
+# Detect Pali stacked consonants (\u1039) or classic Pali endings so user can review carefully
+_PALI_STACK_RE = re.compile(r"[\u1000-\u1021]\u1039[\u1000-\u1021]")
+_PALI_ENDING_RE = re.compile(r"(သ္မိံ|ဿ|န္တိ|တော|ဧတံ|ဟောတိ|နာမ)$")
+
+
+def _is_likely_pali(word: str) -> bool:
+    if not word:
+        return False
+    if _PALI_STACK_RE.search(word):
+        return True
+    if _PALI_ENDING_RE.search(word):
+        return True
+    return False
+
+
+def _ensure_deps_and_model(cache_root: Path) -> Tuple[str, Path]:
+    """Ensure huggingface_hub + symspellpy + final_small model files exist."""
+    model_root = cache_root / "spellcheck_model"
+    model_root.mkdir(parents=True, exist_ok=True)
+
+    for pkg in ("huggingface_hub", "symspellpy"):
+        try:
+            __import__(pkg)
+        except ImportError:
+            subprocess.run(
+                [sys.executable, "-m", "pip", "install", "-q", pkg],
+                check=True,
+            )
+
+    from huggingface_hub import snapshot_download
+
+    repo_dir = Path(
+        snapshot_download(
+            "saturngod/myanmar_spelling_checker",
+            local_dir=str(model_root),
+            allow_patterns=["*.py", "final_small/*"],
+        )
+    )
+    return str(repo_dir), repo_dir
+
+
+def init_spell_checker(cache_root: Path) -> str:
+    """Lazy-initialize saturngod/myanmar_spelling_checker (KenLM+SymSpell if kenlm available, else SymSpell)."""
+    global _CORRECTOR, _SYMSPELL, _ENGINE_MODE, _MODEL_DIR
+    with _INIT_LOCK:
+        if _CORRECTOR is not None or _SYMSPELL is not None:
+            return _ENGINE_MODE
+
+        repo_str, repo_dir = _ensure_deps_and_model(cache_root)
+        _MODEL_DIR = repo_dir / "final_small"
+
+        # Try full KenLM + SymSpell Corrector first
+        try:
+            import kenlm  # noqa: F401
+            if repo_str not in sys.path:
+                sys.path.insert(0, repo_str)
+            from corrector import Corrector  # type: ignore
+
+            _CORRECTOR = Corrector(str(_MODEL_DIR))
+            _ENGINE_MODE = "kenlm+symspell"
+            return _ENGINE_MODE
+        except Exception:
+            pass
+
+        # Fallback: SymSpell-only using final_small/syllable_freq.txt (pure wheel, works on Windows without MSVC)
+        from symspellpy import SymSpell
+
+        sym = SymSpell(max_dictionary_edit_distance=2, prefix_length=7)
+        freq_file = _MODEL_DIR / "syllable_freq.txt"
+        if freq_file.is_file():
+            sym.load_dictionary(str(freq_file), term_index=0, count_index=1, separator=" ")
+        _SYMSPELL = sym
+        _ENGINE_MODE = "symspell_only"
+        return _ENGINE_MODE
+
+
+def _check_text_symspell_only(text: str) -> List[Tuple[str, str]]:
+    """Lightweight syllable-level spell suggestions when KenLM C++ extension is unavailable."""
+    from symspellpy import Verbosity
+
+    if not _SYMSPELL or not text.strip():
+        return []
+    changes: List[Tuple[str, str]] = []
+    # Split on whitespace / Myanmar punctuation
+    tokens = re.findall(r"[\u1000-\u109F]+", text)
+    seen = set()
+    for tok in tokens:
+        if len(tok) < 2 or len(tok) > 12 or tok in seen:
+            continue
+        if _is_likely_pali(tok):
+            continue
+        # Only flag if exact token is not in dictionary at edit_distance=0
+        exact = _SYMSPELL.lookup(tok, Verbosity.TOP, max_edit_distance=0)
+        if exact:
+            continue
+        sug = _SYMSPELL.lookup(tok, Verbosity.TOP, max_edit_distance=1)
+        if sug and sug[0].term != tok and sug[0].count >= 50:
+            seen.add(tok)
+            changes.append((tok, sug[0].term))
+    return changes
+
+
+def scan_book_spelling(
+    book: dict,
+    cache_root: Path,
+    page_num: Optional[int] = None,
+    max_pages: int = 80,
+) -> dict:
+    """Scan current page or book pages and return reviewable Original -> Suggested changes."""
+    mode = init_spell_checker(cache_root)
+    results: List[dict] = []
+    pages = book.get("pages", [])
+    if page_num is not None:
+        target_pages = [p for p in pages if p.get("page_num") == page_num]
+    else:
+        target_pages = [p for p in pages if p.get("status") == "done" and p.get("mode") != "skip"][:max_pages]
+
+    for p in target_pages:
+        pnum = p.get("page_num", 0)
+        for bi, b in enumerate(p.get("blocks") or []):
+            if b.get("excluded"):
+                continue
+            txt = (b.get("text") or "").strip()
+            if not txt:
+                continue
+            if mode == "kenlm+symspell" and _CORRECTOR is not None:
+                try:
+                    _, changes = _CORRECTOR.correct(txt, return_changes=True)
+                except Exception:
+                    changes = []
+            else:
+                changes = _check_text_symspell_only(txt)
+
+            for wrong, right in changes:
+                if not wrong or not right or wrong == right:
+                    continue
+                is_pali = _is_likely_pali(wrong)
+                idx = txt.find(wrong)
+                lo = max(0, idx - 18) if idx >= 0 else 0
+                hi = min(len(txt), idx + len(wrong) + 18) if idx >= 0 else min(len(txt), 40)
+                results.append(
+                    {
+                        "page_num": pnum,
+                        "block_idx": bi,
+                        "original": wrong,
+                        "suggested": right,
+                        "context": txt[lo:hi].replace("\n", " "),
+                        "is_pali": is_pali,
+                    }
+                )
+
+    return {"engine": mode, "suggestions": results}

@@ -15,6 +15,7 @@ import uuid
 from PIL import Image
 
 from .surya_client import OCRBlock, ocr_image_via_llama
+from .spell_checker import scan_book_spelling
 from .myanmar_tools import (
     check_page_quality,
     detect_running_heads,
@@ -594,3 +595,47 @@ class BookManager:
             if not preview_only and res.get("replaced"):
                 self._save(book_id)
             return res
+
+    def spellcheck_book(self, book_id: str, page_num: Optional[int] = None) -> Optional[dict]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return None
+            book_copy = copy.deepcopy(book)
+        return scan_book_spelling(book_copy, self.root_dir, page_num=page_num)
+
+    def apply_spellcheck_changes(self, book_id: str, items: List[dict]) -> Optional[dict]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return None
+            pages_by_num = {p.get("page_num"): p for p in book.get("pages", [])}
+            applied = 0
+            touched_pages = set()
+            for item in items or []:
+                pnum = item.get("page_num")
+                bidx = item.get("block_idx")
+                orig = item.get("original") or ""
+                sugg = item.get("suggested") or ""
+                if not orig or not sugg or orig == sugg:
+                    continue
+                p = pages_by_num.get(pnum)
+                if not p:
+                    continue
+                blocks = p.get("blocks") or []
+                if not isinstance(bidx, int) or bidx < 0 or bidx >= len(blocks):
+                    continue
+                b = blocks[bidx]
+                if b.get("excluded"):
+                    continue
+                old_t = b.get("text") or ""
+                if orig in old_t:
+                    b["text"] = old_t.replace(orig, sugg)
+                    if b.get("html"):
+                        b["html"] = b["html"].replace(orig, sugg)
+                    p["edited"] = True
+                    applied += 1
+                    touched_pages.add(pnum)
+            if applied:
+                self._save(book_id)
+            return {"ok": True, "applied": applied, "pages": len(touched_pages)}
