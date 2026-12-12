@@ -185,12 +185,10 @@ def init_spell_checker(cache_root: Path) -> str:
             from corrector import Corrector  # type: ignore
 
             _CORRECTOR = Corrector(str(_MODEL_DIR))
-            _ENGINE_MODE = "kenlm+symspell+worddict" if _WORD_SET else "kenlm+symspell"
-            return _ENGINE_MODE
         except Exception:
-            pass
+            _CORRECTOR = None
 
-        # Fallback: SymSpell-only using final_small/syllable_freq.txt (pure wheel, works on Windows without MSVC)
+        # Always load SymSpell dictionary so user can toggle KenLM off or run SymSpell-only
         from symspellpy import SymSpell
 
         sym = SymSpell(max_dictionary_edit_distance=2, prefix_length=7)
@@ -198,6 +196,9 @@ def init_spell_checker(cache_root: Path) -> str:
         if freq_file.is_file():
             sym.load_dictionary(str(freq_file), term_index=0, count_index=1, separator=" ")
         _SYMSPELL = sym
+        if _CORRECTOR is not None:
+            _ENGINE_MODE = "kenlm+symspell+worddict" if _WORD_SET else "kenlm+symspell"
+            return _ENGINE_MODE
         _ENGINE_MODE = "symspell+worddict+ocr" if _WORD_SET else "symspell+ocr"
         return _ENGINE_MODE
 
@@ -417,8 +418,11 @@ def scan_book_spelling(
                     }
                 )
 
-    active_names = [k for k in ("ocr_rules", "word_dict", "symspell", "kenlm") if eng.get(k) and (k != "kenlm" or mode.startswith("kenlm+symspell"))]
-    active_label = "+".join(active_names) if active_names else "none"
+    if not eng.get("ocr_rules") and not eng.get("word_dict") and (eng.get("symspell") or eng.get("kenlm")):
+        active_label = "saturngod/myanmar_spelling_checker"
+    else:
+        active_names = [k for k in ("ocr_rules", "word_dict", "symspell", "kenlm") if eng.get(k) and (k != "kenlm" or mode.startswith("kenlm+symspell"))]
+        active_label = "+".join(active_names) if active_names else "none"
     return {"engine": active_label, "active_engines": eng, "suggestions": results, "scanned_pages": [p.get("page_num") for p in target_pages]}
 
 

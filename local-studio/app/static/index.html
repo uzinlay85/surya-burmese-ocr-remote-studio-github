@@ -1081,6 +1081,7 @@ function renderResult() {
       <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
         <div class="seg-tabs" style="padding:1px;border-radius:7px;">
           <button type="button" class="seg-tab ${_spellMode === 'local' ? 'active' : ''}" style="padding:2px 8px;font-size:11px;" onclick="setSpellMode('local')">Local</button>
+          <button type="button" class="seg-tab ${_spellMode === 'saturngod' ? 'active' : ''}" style="padding:2px 8px;font-size:11px;" onclick="setSpellMode('saturngod')" title="saturngod/myanmar_spelling_checker သက်သက်ဖြင့် စစ်ဆေးရန်">saturngod</button>
           <button type="button" class="seg-tab ${_spellMode === 'ai' ? 'active' : ''}" style="padding:2px 8px;font-size:11px;" onclick="setSpellMode('ai')">✨ AI</button>
         </div>
         ${_spellMode === 'local' ? `<button type="button" class="btn" style="padding:3px 7px;font-size:11px;" onclick="openLocalSpellModal()" title="Local Spell Check စနစ်များ ရွေးချယ်ရန်">⚙ Local Rules</button>` : ''}
@@ -2050,9 +2051,15 @@ let _activePopoverIdx = null;
 
 let _spellMode = localStorage.getItem('studio_spell_mode') || 'local';
 function setSpellMode(m) {
-  _spellMode = m === 'ai' ? 'ai' : 'local';
+  _spellMode = (m === 'ai' || m === 'saturngod') ? m : 'local';
   localStorage.setItem('studio_spell_mode', _spellMode);
   renderResult();
+}
+function getEffectiveLocalEngines() {
+  if (_spellMode === 'saturngod') {
+    return { ocr_rules: false, word_dict: false, symspell: true, kenlm: true };
+  }
+  return _localSpellEngines;
 }
 function runActiveSpellCheck(wholeBook, skipChecked) {
   if (_spellMode === 'ai') {
@@ -2140,7 +2147,7 @@ async function runWholeBookSpellCheck(skipChecked = false) {
     const res = await api(`/api/books/${currentBook.id}/spellcheck`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ page_num: null, skip_checked: !!skipChecked, engines: _localSpellEngines }),
+      body: JSON.stringify({ page_num: null, skip_checked: !!skipChecked, engines: getEffectiveLocalEngines() }),
     });
     if (res.error) {
       showToast('Spell Check Error: ' + res.error);
@@ -2275,7 +2282,7 @@ async function runInlineSpellCheck() {
     const res = await api(`/api/books/${currentBook.id}/spellcheck`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ page_num: currentPageNum, engines: _localSpellEngines }),
+      body: JSON.stringify({ page_num: currentPageNum, engines: getEffectiveLocalEngines() }),
     });
     if (res.error) {
       showToast('Spell Check Error: ' + res.error);
@@ -2652,6 +2659,14 @@ async function loadLocalSpellConfig() {
     if (res && res.engines) _localSpellEngines = res.engines;
     _kenlmAvailable = !!res.kenlm_available;
   } catch (e) {}
+}
+
+function applyLocalPreset(preset) {
+  const isSat = preset === 'saturngod';
+  document.getElementById('chkEngOcr').checked = !isSat;
+  document.getElementById('chkEngWordDict').checked = !isSat;
+  document.getElementById('chkEngSymspell').checked = true;
+  document.getElementById('chkEngKenlm').checked = true;
 }
 
 function openLocalSpellModal() {
@@ -3225,9 +3240,13 @@ async function applySelectedRunningHeads() {
       <h3 style="margin:0;font-size:15.5px;">⚙ Local Spell Check စနစ်များ ရွေးချယ်ရန်</h3>
       <button type="button" class="btn" style="padding:3px 8px;font-size:12px;" onclick="closeLocalSpellModal()">Close</button>
     </div>
-    <p style="font-size:12px;color:#475569;margin:0 0 12px 0;line-height:1.5;">
+    <p style="font-size:12px;color:#475569;margin:0 0 10px 0;line-height:1.5;">
       Local Spell Check စစ်ဆေးရာတွင် အသုံးပြုလိုသည့် စနစ်များကို ရွေးချယ်သတ်မှတ်နိုင်ပါသည် —
     </p>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+      <button type="button" class="btn" style="font-size:11px;padding:3px 8px;" onclick="applyLocalPreset('all')">All Local (အားလုံး)</button>
+      <button type="button" class="btn" style="font-size:11px;padding:3px 8px;border-color:#2563eb;color:#1d4ed8;" onclick="applyLocalPreset('saturngod')">saturngod/myanmar_spelling_checker Only</button>
+    </div>
     <div style="display:flex;flex-direction:column;gap:9px;font-size:13px;">
       <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;padding:8px;border:1px solid #e2e8f0;border-radius:8px;">
         <input type="checkbox" id="chkEngOcr" checked style="margin-top:2px;">
@@ -3246,14 +3265,14 @@ async function applySelectedRunningHeads() {
       <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;padding:8px;border:1px solid #e2e8f0;border-radius:8px;">
         <input type="checkbox" id="chkEngSymspell" checked style="margin-top:2px;">
         <div>
-          <div style="font-weight:600;">SymSpell (Syllable Correction)</div>
+          <div style="font-weight:600;">saturngod/myanmar_spelling_checker (SymSpell)</div>
           <div style="font-size:11.5px;color:#64748b;">စာလုံးပေါင်း ၁ လုံးကွာ Syllable အမှားများကို ကြိမ်နှုန်းမြင့်စကားလုံးများဖြင့် ပြင်ဆင်သည်</div>
         </div>
       </label>
       <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;padding:8px;border:1px solid #e2e8f0;border-radius:8px;">
         <input type="checkbox" id="chkEngKenlm" checked style="margin-top:2px;">
         <div>
-          <div style="font-weight:600;">KenLM Statistical Model <span id="kenlmStatusBadge" style="font-size:11px;font-weight:500;margin-left:4px;"></span></div>
+          <div style="font-weight:600;">saturngod/myanmar_spelling_checker (KenLM) <span id="kenlmStatusBadge" style="font-size:11px;font-weight:500;margin-left:4px;"></span></div>
           <div style="font-size:11.5px;color:#64748b;">ဝါကျအစီအစဉ်လိုက် KenLM N-gram မော်ဒယ်ဖြင့် စစ်ဆေးသည် (Windows တွင် Python package မရှိပါက SymSpell ကိုသာ သုံးပါမည်)</div>
         </div>
       </label>
