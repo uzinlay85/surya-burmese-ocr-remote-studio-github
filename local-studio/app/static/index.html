@@ -905,12 +905,15 @@ function renderResult() {
       : (cnt ? `ဤစာမျက်နှာ: <b>${cnt}</b> ခု — မျဉ်းတားထားသော စာလုံးကို နှိပ်ပါ` : '<span style="color:#15803d;font-weight:600;">✓ ဤစာမျက်နှာ ရှင်းလင်းသည်</span>');
     scBarHtml = `<div class="sc-bar">
       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${engBadge}<span>${msg}</span>${wholeInfo}</div>
-      <div style="display:flex;gap:5px;flex-wrap:wrap;">
+      <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+        <div class="seg-tabs" style="padding:1px;border-radius:7px;">
+          <button type="button" class="seg-tab ${_spellMode === 'local' ? 'active' : ''}" style="padding:2px 8px;font-size:11px;" onclick="setSpellMode('local')">Local</button>
+          <button type="button" class="seg-tab ${_spellMode === 'ai' ? 'active' : ''}" style="padding:2px 8px;font-size:11px;" onclick="setSpellMode('ai')">✨ AI</button>
+        </div>
         ${navBtns}
-        <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="runInlineSpellCheck()">Scan Page</button>
-        <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="runWholeBookSpellCheck()">Scan Whole Book</button>
-        <button class="btn" style="padding:3px 8px;font-size:11px;border-color:#7c3aed;color:#6d28d9;font-weight:600;" onclick="runAiSpellCheck(false)" title="လက်ရှိစာမျက်နှာကို Gemini API ဖြင့် စစ်ဆေးရန်">✨ AI Page</button>
-        <button class="btn" style="padding:3px 8px;font-size:11px;border-color:#7c3aed;color:#6d28d9;font-weight:600;" onclick="runAiSpellCheck(true)" title="စာအုပ်တစ်အုပ်လုံး (ပထမ ၁၀၀ မျက်နှာအထိ) Gemini API ဖြင့် စစ်ဆေးရန်">✨ AI Book</button>
+        <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="runActiveSpellCheck(false, false)">Check Page</button>
+        <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="runActiveSpellCheck(true, false)">Check Book</button>
+        <button class="btn" style="padding:3px 8px;font-size:11px;border-color:#0f766e;color:#0f766e;font-weight:600;" onclick="runActiveSpellCheck(true, true)" title="ပြင်ပြီး/စစ်ပြီးသား စာမျက်နှာများကို ချန်လှပ်ပြီး ကျန်စာမျက်နှာများကို ပြန်စစ်ရန်">Recheck (Skip Fixed)</button>
         <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="stopInlineSpellCheck()">Exit</button>
       </div>
       ${cnt ? `<div style="width:100%;display:flex;flex-wrap:wrap;gap:5px;padding-top:4px;border-top:1px dashed #cbd5e1;">` + _spellSuggestions.map((s, idx) => `<button type="button" class="sc-chip" onclick="focusSpellMark(${idx})"><b>B${(s.block_idx||0)+1}:</b> <span style="text-decoration:line-through;">${esc(s.original)}</span> → <span style="color:#15803d;font-weight:700;">${esc(s.suggested)}</span></button>`).join('') + `</div>` : ''}
@@ -1817,6 +1820,23 @@ let spellCheckActive = false;
 let _spellLoading = false;
 let _spellEngine = '';
 let _activePopoverIdx = null;
+
+let _spellMode = localStorage.getItem('studio_spell_mode') || 'local';
+function setSpellMode(m) {
+  _spellMode = m === 'ai' ? 'ai' : 'local';
+  localStorage.setItem('studio_spell_mode', _spellMode);
+  renderResult();
+}
+function runActiveSpellCheck(wholeBook, skipChecked) {
+  if (_spellMode === 'ai') {
+    return runAiSpellCheck(wholeBook, !!skipChecked);
+  }
+  if (wholeBook) {
+    return runWholeBookSpellCheck(!!skipChecked);
+  }
+  return runInlineSpellCheck();
+}
+
 let _bookSpellScanned = false;
 let _bookSpellMap = {};
 let _spellFixedCount = 0;
@@ -1877,28 +1897,28 @@ function getIssuePages() {
     .sort((a, b) => a - b);
 }
 
-async function runWholeBookSpellCheck() {
+async function runWholeBookSpellCheck(skipChecked = false) {
   if (!currentBook) return;
   closeSpellPopover();
   _spellLoading = true;
   _spellSuggestions = [];
   _bookSpellScanned = false;
   _bookSpellMap = {};
-  _bookSpellMap = {};
-  _bookSpellScanned = false;
+  if (!skipChecked) { _bookSpellMap = {}; _bookSpellScanned = false; }
   renderResult();
   try {
     const res = await api(`/api/books/${currentBook.id}/spellcheck`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ page_num: null }),
+      body: JSON.stringify({ page_num: null, skip_checked: !!skipChecked }),
     });
     if (res.error) {
       showToast('Spell Check Error: ' + res.error);
       return;
     }
     _spellEngine = res.engine || 'symspell_only';
-    _spellFixedCount = 0;
+    if (!skipChecked) _spellFixedCount = 0;
+    _bookSpellMap = {};
     const all = res.suggestions || [];
     for (const s of all) {
       const pn = s.page_num;
@@ -1996,7 +2016,7 @@ async function startInlineSpellCheck() {
     }
     return;
   }
-  await runInlineSpellCheck();
+  await runActiveSpellCheck(false, false);
 }
 
 function stopInlineSpellCheck() {
@@ -2403,12 +2423,12 @@ async function saveGeminiModal() {
   showToast(res.has_key ? `✓ Gemini API (${res.model}) သိမ်းဆည်းပြီးပါပြီ` : 'Gemini config updated');
 }
 
-async function runAiSpellCheck(wholeBook) {
+async function runAiSpellCheck(wholeBook, skipChecked = false) {
   if (!currentBook) return;
   closeSpellPopover();
   _spellLoading = true;
   _spellSuggestions = [];
-  if (wholeBook) {
+  if (wholeBook && !skipChecked) {
     _bookSpellMap = {};
     _bookSpellScanned = false;
   }
@@ -2417,7 +2437,7 @@ async function runAiSpellCheck(wholeBook) {
     const res = await api(`/api/books/${currentBook.id}/ai-spellcheck`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ page_num: wholeBook ? null : currentPageNum }),
+      body: JSON.stringify({ page_num: wholeBook ? null : currentPageNum, skip_checked: !!skipChecked }),
     });
     if (res.error) {
       showToast(res.error, 4000);
@@ -2427,7 +2447,8 @@ async function runAiSpellCheck(wholeBook) {
     _spellEngine = res.engine || 'gemini';
     const items = res.suggestions || [];
     if (wholeBook) {
-      _spellFixedCount = 0;
+      if (!skipChecked) _spellFixedCount = 0;
+      _bookSpellMap = {};
       for (const s of items) {
         const pn = s.page_num;
         if (!_bookSpellMap[pn]) _bookSpellMap[pn] = [];

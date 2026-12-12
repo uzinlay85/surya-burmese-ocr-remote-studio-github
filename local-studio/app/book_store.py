@@ -602,25 +602,69 @@ class BookManager:
                 self._save(book_id)
             return res
 
-    def spellcheck_book(self, book_id: str, page_num: Optional[int] = None) -> Optional[dict]:
+    def _build_skip_pages(self, book: dict) -> set:
+        skip = {p.get("page_num") for p in book.get("pages", []) if p.get("edited")}
+        sess = book.get("spellcheck_session") or {}
+        for pnum in (sess.get("checked_pages") or []):
+            skip.add(pnum)
+        return {p for p in skip if p is not None}
+
+    def _save_book_spell_session(self, book_id: str, res: dict, skip_checked: bool) -> dict:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return res
+            prev = book.get("spellcheck_session") or {}
+            scanned_pages = res.get("scanned_pages") or []
+            if skip_checked and prev.get("scanned"):
+                checked_set = set(prev.get("checked_pages") or []) | set(scanned_pages)
+                new_sugs = list(prev.get("suggestions") or [])
+                existing_keys = {(s.get("page_num"), s.get("block_idx"), s.get("original")) for s in new_sugs}
+                for s in (res.get("suggestions") or []):
+                    k = (s.get("page_num"), s.get("block_idx"), s.get("original"))
+                    if k not in existing_keys:
+                        new_sugs.append(s)
+                        existing_keys.add(k)
+                book["spellcheck_session"] = {
+                    "scanned": True,
+                    "engine": res.get("engine", prev.get("engine", "symspell_only")),
+                    "suggestions": new_sugs,
+                    "checked_pages": sorted(checked_set),
+                    "last_page": prev.get("last_page", 1),
+                    "fixed_count": int(prev.get("fixed_count") or 0),
+                }
+                out = {
+                    "engine": book["spellcheck_session"]["engine"],
+                    "suggestions": new_sugs,
+                    "newly_scanned_pages": len(scanned_pages),
+                }
+            else:
+                book["spellcheck_session"] = {
+                    "scanned": True,
+                    "engine": res.get("engine", "symspell_only"),
+                    "suggestions": res.get("suggestions", []),
+                    "checked_pages": sorted(set(scanned_pages)),
+                    "last_page": 1,
+                    "fixed_count": 0,
+                }
+                out = {
+                    "engine": res.get("engine", "symspell_only"),
+                    "suggestions": res.get("suggestions", []),
+                    "newly_scanned_pages": len(scanned_pages),
+                }
+            self._save(book_id)
+            return out
+
+    def spellcheck_book(self, book_id: str, page_num: Optional[int] = None, skip_checked: bool = False) -> Optional[dict]:
         with self._lock:
             book = self._books.get(book_id)
             if not book:
                 return None
             book_copy = copy.deepcopy(book)
-        res = scan_book_spelling(book_copy, self.root_dir, page_num=page_num)
+            skip_pages = self._build_skip_pages(book) if (page_num is None and skip_checked) else None
+        res = scan_book_spelling(book_copy, self.root_dir, page_num=page_num, skip_pages=skip_pages)
         if page_num is None:
-            with self._lock:
-                book = self._books.get(book_id)
-                if book:
-                    book["spellcheck_session"] = {
-                        "scanned": True,
-                        "engine": res.get("engine", "symspell_only"),
-                        "suggestions": res.get("suggestions", []),
-                        "last_page": 1,
-                        "fixed_count": 0,
-                    }
-                    self._save(book_id)
+            return self._save_book_spell_session(book_id, res, skip_checked=skip_checked)
         return res
 
     def apply_spellcheck_changes(self, book_id: str, items: List[dict]) -> Optional[dict]:
@@ -740,25 +784,16 @@ class BookManager:
         save_gemini_config(self.root_dir, api_key, model, clear=clear)
         return self.get_gemini_config_public()
 
-    def ai_spellcheck_book(self, book_id: str, page_num: Optional[int] = None) -> Optional[dict]:
+    def ai_spellcheck_book(self, book_id: str, page_num: Optional[int] = None, skip_checked: bool = False) -> Optional[dict]:
         with self._lock:
             book = self._books.get(book_id)
             if not book:
                 return None
             book_copy = copy.deepcopy(book)
-        res = gemini_check_pages(book_copy, self.root_dir, page_num=page_num)
+            skip_pages = self._build_skip_pages(book) if (page_num is None and skip_checked) else None
+        res = gemini_check_pages(book_copy, self.root_dir, page_num=page_num, skip_pages=skip_pages)
         if page_num is None:
-            with self._lock:
-                book = self._books.get(book_id)
-                if book:
-                    book["spellcheck_session"] = {
-                        "scanned": True,
-                        "engine": res.get("engine", "gemini"),
-                        "suggestions": res.get("suggestions", []),
-                        "last_page": 1,
-                        "fixed_count": 0,
-                    }
-                    self._save(book_id)
+            return self._save_book_spell_session(book_id, res, skip_checked=skip_checked)
         return res
 
     def fetch_gemini_models(self, api_key: str = "") -> dict:

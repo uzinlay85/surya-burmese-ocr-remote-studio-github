@@ -304,6 +304,7 @@ def scan_book_spelling(
     cache_root: Path,
     page_num: Optional[int] = None,
     max_pages: Optional[int] = None,
+    skip_pages: Optional[Set[int]] = None,
 ) -> dict:
     """Scan current page or book pages and return reviewable Original -> Suggested changes."""
     mode = init_spell_checker(cache_root)
@@ -315,7 +316,8 @@ def scan_book_spelling(
     if page_num is not None:
         target_pages = [p for p in pages if p.get("page_num") == page_num]
     else:
-        done_pages = [p for p in pages if p.get("status") == "done" and p.get("mode") != "skip"]
+        skip_set = skip_pages or set()
+        done_pages = [p for p in pages if p.get("status") == "done" and p.get("mode") != "skip" and p.get("page_num") not in skip_set]
         target_pages = done_pages[:max_pages] if max_pages else done_pages
 
     for p in target_pages:
@@ -354,7 +356,7 @@ def scan_book_spelling(
                     }
                 )
 
-    return {"engine": mode, "suggestions": results}
+    return {"engine": mode, "suggestions": results, "scanned_pages": [p.get("page_num") for p in target_pages]}
 
 
 # ---------------------------------------------------------------------------
@@ -459,6 +461,7 @@ def gemini_check_pages(
     page_num: Optional[int] = None,
     batch_size: int = 5,
     max_pages: Optional[int] = 100,
+    skip_pages: Optional[Set[int]] = None,
 ) -> dict:
     """Use Gemini API to proofread Burmese + Pali/Nissaya OCR blocks in context."""
     cfg = load_gemini_config(cache_root)
@@ -473,7 +476,8 @@ def gemini_check_pages(
     if page_num is not None:
         target_pages = [p for p in pages if p.get("page_num") == page_num]
     else:
-        done_pages = [p for p in pages if p.get("status") == "done" and p.get("mode") != "skip"]
+        skip_set = skip_pages or set()
+        done_pages = [p for p in pages if p.get("status") == "done" and p.get("mode") != "skip" and p.get("page_num") not in skip_set]
         target_pages = done_pages[:max_pages] if max_pages else done_pages
 
     # Build lookup of active blocks for strict validation
@@ -584,7 +588,7 @@ def gemini_check_pages(
                 }
             )
 
-    return {"engine": f"gemini:{model}", "suggestions": results}
+    return {"engine": f"gemini:{model}", "suggestions": results, "scanned_pages": [p.get("page_num") for p in target_pages]}
 
 
 def _score_gemini_model_for_proofreading(model_id: str) -> tuple:

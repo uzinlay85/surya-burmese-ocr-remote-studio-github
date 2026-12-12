@@ -345,7 +345,7 @@ def make_handler(manager: BookManager):
                     if pnum is not None:
                         pnum = int(pnum)
                     try:
-                        res = manager.ai_spellcheck_book(book_id, page_num=pnum)
+                        res = manager.ai_spellcheck_book(book_id, page_num=pnum, skip_checked=bool(body.get("skip_checked")))
                     except Exception as exc:
                         self._send_json({"error": str(exc)}, status=400)
                         return
@@ -357,7 +357,7 @@ def make_handler(manager: BookManager):
                     if pnum is not None:
                         pnum = int(pnum)
                     try:
-                        res = manager.spellcheck_book(book_id, page_num=pnum)
+                        res = manager.spellcheck_book(book_id, page_num=pnum, skip_checked=bool(body.get("skip_checked")))
                     except Exception as exc:
                         self._send_json({"error": str(exc)}, status=500)
                         return
