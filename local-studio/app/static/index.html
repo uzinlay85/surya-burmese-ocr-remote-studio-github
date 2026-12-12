@@ -324,7 +324,7 @@
       <input id="wsStartPdf" type="text" inputmode="numeric" value="1" title="စာအုပ်စာမျက်နှာ စမည့် PDF page" style="width:38px;padding:2px 4px;border:1px solid #cbd5e1;border-radius:4px;font-size:11px;text-align:center;" onkeydown="if(event.key==='Enter')saveStartPageFromWorkspace()">
       <span style="color:var(--muted);">= #</span>
       <input id="wsStartNum" type="text" inputmode="numeric" value="1" title="စတင်မည့် စာအုပ်စာမျက်နှာ နံပါတ်" style="width:38px;padding:2px 4px;border:1px solid #cbd5e1;border-radius:4px;font-size:11px;text-align:center;" onkeydown="if(event.key==='Enter')saveStartPageFromWorkspace()">
-      <button type="button" class="btn" style="padding:2px 5px;font-size:10.5px;" onclick="useCurrentAsStartPdf()" title="လက်ရှိ PDF စာမျက်နှာကို ယူရန်">Here</button>
+      <button type="button" class="btn" style="padding:2px 5px;font-size:10.5px;" onclick="useCurrentAsStartPdf()" title="လက်ရှိ PDF စာမျက်နှာကို Start Page အဖြစ် ချက်ချင်းသတ်မှတ်ရန်">Set Here</button>
       <button type="button" class="btn btn-primary" style="padding:2px 7px;font-size:10.5px;" onclick="saveStartPageFromWorkspace()" title="Start Page Number သိမ်းဆည်းရန်">Set</button>
     </div>
     <div class="page-list" id="pageList"></div>
@@ -857,9 +857,12 @@ function syncStartPageInputs() {
   if (numEl) numEl.value = String(a.bookNum);
 }
 
-function useCurrentAsStartPdf() {
+async function useCurrentAsStartPdf() {
   const pdfEl = document.getElementById('wsStartPdf');
-  if (pdfEl && currentPageNum) pdfEl.value = String(currentPageNum);
+  if (pdfEl && currentPageNum) {
+    pdfEl.value = String(currentPageNum);
+    await saveStartPageFromWorkspace();
+  }
 }
 
 async function saveStartPageFromWorkspace() {
