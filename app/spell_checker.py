@@ -13,6 +13,7 @@ import unicodedata
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -622,6 +623,7 @@ def gemini_check_pages(
     batch_size: int = 5,
     max_pages: Optional[int] = 100,
     skip_pages: Optional[Set[int]] = None,
+    on_batch_done=None,
 ) -> dict:
     """Use Gemini API to proofread Burmese + Pali/Nissaya OCR blocks in context."""
     cfg = load_gemini_config(cache_root)
@@ -678,22 +680,51 @@ def gemini_check_pages(
     )
 
     fallback_models: Optional[List[str]] = None
+    scanned_pages: List[int] = []
+    partial_error: Optional[str] = None
+
+    def _is_retryable_err(msg: str) -> bool:
+        low = msg.lower()
+        return any(k in msg for k in ("HTTP 404", "HTTP 429", "HTTP 503", "HTTP 502", "HTTP 504")) or any(
+            k in low for k in ("unavailable", "high demand", "timed out", "timeout")
+        )
+
     for batch in batches:
+        batch_pnums = [int(b_pg["page_num"]) for b_pg in batch]
         prompt = sys_prompt + json.dumps(batch, ensure_ascii=False)
-        try:
-            items = _call_gemini_json(api_key, model, prompt)
-        except RuntimeError as err:
-            err_s = str(err)
-            if "HTTP 404" not in err_s and "HTTP 429" not in err_s:
-                raise
+        items = None
+        last_err: Optional[Exception] = None
+
+        # Retry current model on transient 503/timeout
+        for attempt, delay in enumerate((0, 2, 4)):
+            if delay:
+                time.sleep(delay)
+            try:
+                items = _call_gemini_json(api_key, model, prompt)
+                last_err = None
+                break
+            except RuntimeError as err:
+                last_err = err
+                err_s = str(err)
+                if "HTTP 503" in err_s or "UNAVAILABLE" in err_s or "timeout" in err_s.lower():
+                    if attempt < 2:
+                        continue
+                break
+
+        if items is None and last_err is not None:
+            err_s = str(last_err)
+            if not _is_retryable_err(err_s):
+                if scanned_pages:
+                    partial_error = err_s
+                    break
+                raise last_err
             if fallback_models is None:
                 try:
                     live = list_gemini_models(cache_root, api_key=api_key)
                     fallback_models = [m["id"] for m in live.get("models") or [] if m.get("id") != model]
                 except Exception:
                     fallback_models = []
-            items = None
-            last_fb_err = err
+            last_fb_err = last_err
             for cand_m in fallback_models:
                 try:
                     items = _call_gemini_json(api_key, cand_m, prompt)
@@ -702,16 +733,24 @@ def gemini_check_pages(
                     break
                 except RuntimeError as err2:
                     last_fb_err = err2
-                    if "HTTP 404" in str(err2) or "HTTP 429" in str(err2):
+                    if _is_retryable_err(str(err2)):
                         continue
-                    raise
+                    break
             if items is None:
-                if "HTTP 429" in str(last_fb_err):
-                    raise RuntimeError(
-                        "Gemini API Quota ပြည့်နေပါသည် (HTTP 429)။ Google AI Studio (aistudio.google.com) တွင် Free Tier Quota / Billing ကို စစ်ဆေးပါ သို့မဟုတ် ၁ မိနစ်ခန့်စောင့်ပြီး ပြန်စမ်းပါ။"
-                    )
-                raise last_fb_err
-        for it in items:
+                msg_fb = str(last_fb_err)
+                if "HTTP 429" in msg_fb:
+                    friendly = "Gemini API Quota ပြည့်နေပါသည် (HTTP 429)။ ၁ မိနစ်ခန့်စောင့်ပြီး ပြန်စမ်းပါ။"
+                elif "HTTP 503" in msg_fb or "UNAVAILABLE" in msg_fb:
+                    friendly = "Gemini Server အလုပ်များနေပါသည် (HTTP 503)။ ခေတ္တစောင့်ပြီး ပြန်စမ်းပါ။"
+                else:
+                    friendly = msg_fb
+                if scanned_pages:
+                    partial_error = friendly
+                    break
+                raise RuntimeError(friendly)
+
+        batch_results: List[dict] = []
+        for it in (items or []):
             if not isinstance(it, dict):
                 continue
             try:
@@ -738,19 +777,29 @@ def gemini_check_pages(
             idx = blk_txt.find(orig)
             lo = max(0, idx - 18) if idx >= 0 else 0
             hi = min(len(blk_txt), idx + len(orig) + 18) if idx >= 0 else min(len(blk_txt), 40)
-            results.append(
-                {
-                    "page_num": pnum,
-                    "block_idx": bidx,
-                    "original": orig,
-                    "suggested": sugg,
-                    "context": blk_txt[lo:hi].replace("\n", " "),
-                    "is_pali": _is_likely_pali(orig),
-                    "reason": reason,
-                }
-            )
+            item_obj = {
+                "page_num": pnum,
+                "block_idx": bidx,
+                "original": orig,
+                "suggested": sugg,
+                "context": blk_txt[lo:hi].replace("\n", " "),
+                "is_pali": _is_likely_pali(orig),
+                "reason": reason,
+            }
+            batch_results.append(item_obj)
+            results.append(item_obj)
 
-    return {"engine": f"gemini:{model}", "suggestions": results, "scanned_pages": [p.get("page_num") for p in target_pages]}
+        scanned_pages.extend(batch_pnums)
+        if on_batch_done is not None:
+            try:
+                on_batch_done(batch_pnums, batch_results, f"gemini:{model}")
+            except Exception:
+                pass
+
+    out = {"engine": f"gemini:{model}", "suggestions": results, "scanned_pages": scanned_pages}
+    if partial_error:
+        out["partial_error"] = partial_error
+    return out
 
 
 def _score_gemini_model_for_proofreading(model_id: str) -> tuple:

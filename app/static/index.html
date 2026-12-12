@@ -2982,13 +2982,21 @@ async function runAiSpellCheck(wholeBook, skipChecked = false, force = false) {
       if (!issuePages.length) {
         _spellSuggestions = [];
         updateSpellBtnBadge();
-        showToast('✓ AI စစ်ဆေးမှုအရ စာလုံးပေါင်း အမှားမတွေ့ပါ', 3500);
+        if (res.partial_error) {
+          showToast(`⚠ ${res.newly_scanned_pages || 0} မျက်နှာ သိမ်းပြီး ရပ်သွားသည်: ${res.partial_error} (Check Book ထပ်နှိပ်၍ ဆက်စစ်နိုင်သည်)`, 6000);
+        } else {
+          showToast('✓ AI စစ်ဆေးမှုအရ စာလုံးပေါင်း အမှားမတွေ့ပါ', 3500);
+        }
       } else {
         if (!(_bookSpellMap[currentPageNum] || []).length) selectPage(issuePages[0]);
         else _spellSuggestions = _bookSpellMap[currentPageNum] || [];
         updateSpellBtnBadge();
         saveSpellLastPage(currentPageNum);
-        showToast(`✨ Gemini AI: စာမျက်နှာ ${issuePages.length} ခုတွင် ${items.length} ခု တွေ့ရှိသည်`, 3500);
+        if (res.partial_error) {
+          showToast(`⚠ ${res.newly_scanned_pages || 0} မျက်နှာ စစ်ပြီးသိမ်းဆည်းထားပါသည် (${res.partial_error}) — Check Book ထပ်နှိပ်၍ ကျန်စာမျက်နှာများကို ဆက်စစ်နိုင်သည်`, 6000);
+        } else {
+          showToast(`✨ Gemini AI: စာမျက်နှာ ${issuePages.length} ခုတွင် ${items.length} ခု တွေ့ရှိသည်`, 3500);
+        }
       }
     } else {
       _spellSuggestions = items;

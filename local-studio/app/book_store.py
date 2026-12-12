@@ -1457,7 +1457,53 @@ class BookManager:
                 None if (page_num is not None or force)
                 else self._build_skip_pages(book, for_ai=True, skip_checked=skip_checked)
             )
-        res = gemini_check_pages(book_copy, self.root_dir, page_num=page_num, skip_pages=skip_pages)
+        def _on_batch_done(batch_pnums: list, batch_sugs: list, eng_str: str) -> None:
+            b_by_p: Dict[int, list] = {}
+            for s in batch_sugs:
+                pn = s.get("page_num")
+                if pn is not None:
+                    b_by_p.setdefault(int(pn), []).append(s)
+            with self._lock:
+                bk = self._books.get(book_id)
+                if not bk:
+                    return
+                p_map = {p.get("page_num"): p for p in bk.get("pages", [])}
+                for pn in batch_pnums:
+                    pg = p_map.get(pn)
+                    if not pg:
+                        continue
+                    p_sugs = b_by_p.get(pn, [])
+                    pg["ai_checked"] = True
+                    pg["ai_engine"] = eng_str
+                    pg["ai_suggestions"] = copy.deepcopy(p_sugs)
+                    if force and pg.get("verified") and p_sugs:
+                        pg["verified"] = False
+                if page_num is None:
+                    merged = []
+                    chk_all = []
+                    for pg in bk.get("pages", []):
+                        if pg.get("ai_checked"):
+                            chk_all.append(pg.get("page_num"))
+                            if not pg.get("verified"):
+                                merged.extend(pg.get("ai_suggestions") or [])
+                    prev_sess = bk.get("spellcheck_session") or {}
+                    bk["spellcheck_session"] = {
+                        "scanned": True,
+                        "engine": eng_str,
+                        "suggestions": merged,
+                        "checked_pages": sorted(chk_all),
+                        "last_page": prev_sess.get("last_page", 1),
+                        "fixed_count": int(prev_sess.get("fixed_count") or 0),
+                    }
+                self._save(book_id)
+
+        res = gemini_check_pages(
+            book_copy,
+            self.root_dir,
+            page_num=page_num,
+            skip_pages=skip_pages,
+            on_batch_done=_on_batch_done,
+        )
         scanned = res.get("scanned_pages") or []
         eng = res.get("engine") or "gemini"
         sugs = res.get("suggestions") or []
@@ -1508,6 +1554,8 @@ class BookManager:
             }
         out = self._save_book_spell_session(book_id, res_for_sess, skip_checked=skip_checked)
         out["newly_scanned_pages"] = len(scanned)
+        if res.get("partial_error"):
+            out["partial_error"] = res["partial_error"]
         return out
 
     def fetch_gemini_models(self, api_key: str = "") -> dict:
