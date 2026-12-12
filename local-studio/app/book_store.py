@@ -639,3 +639,22 @@ class BookManager:
             if applied:
                 self._save(book_id)
             return {"ok": True, "applied": applied, "pages": len(touched_pages)}
+
+    def ignore_spelling(self, book_id: str, word: str, page_num: Optional[int] = None, block_idx: Optional[int] = None, whole_book: bool = False) -> Optional[dict]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return None
+            w = (word or "").strip()
+            if w:
+                if whole_book:
+                    lst = book.setdefault("ignored_spellings", [])
+                    if w not in lst:
+                        lst.append(w)
+                elif page_num is not None and block_idx is not None:
+                    spot = f"{int(page_num)}:{int(block_idx)}:{w}"
+                    lst = book.setdefault("ignored_spell_spots", [])
+                    if spot not in lst:
+                        lst.append(spot)
+                self._save(book_id)
+            return {"ok": True}

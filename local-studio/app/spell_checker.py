@@ -172,6 +172,8 @@ def scan_book_spelling(
     mode = init_spell_checker(cache_root)
     results: List[dict] = []
     token_cache: Dict[str, Optional[str]] = {}
+    ignored_words = set(book.get("ignored_spellings") or [])
+    ignored_spots = set(book.get("ignored_spell_spots") or [])
     pages = book.get("pages", [])
     if page_num is not None:
         target_pages = [p for p in pages if p.get("page_num") == page_num]
@@ -197,6 +199,8 @@ def scan_book_spelling(
 
             for wrong, right in changes:
                 if not wrong or not right or wrong == right:
+                    continue
+                if wrong in ignored_words or f"{pnum}:{bi}:{wrong}" in ignored_spots:
                     continue
                 is_pali = _is_likely_pali(wrong)
                 idx = txt.find(wrong)

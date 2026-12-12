@@ -2004,11 +2004,21 @@ function applyCustomSpell(idx) {
   if (inp) _applySingleSpellItem(idx, inp.value.trim());
 }
 
-function ignoreSpellSuggestion(idx) {
+async function ignoreSpellSuggestion(idx) {
+  const s = _spellSuggestions[idx];
   _spellSuggestions.splice(idx, 1);
   if (_bookSpellScanned) _bookSpellMap[currentPageNum] = _spellSuggestions;
   closeSpellPopover();
   renderResult();
+  if (s && currentBook) {
+    try {
+      await api(`/api/books/${currentBook.id}/spellcheck/ignore`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ word: s.original, page_num: s.page_num, block_idx: s.block_idx, whole_book: false }),
+      });
+    } catch (e) {}
+  }
 }
 
 function _removeWordFromSpellMaps(originalWord) {
@@ -2051,13 +2061,22 @@ function applyCustomSpellAllBook(idx) {
   if (s && inp) _applyWholeBookSpell(s.original, inp.value.trim());
 }
 
-function ignoreSpellAllBook(idx) {
+async function ignoreSpellAllBook(idx) {
   const s = _spellSuggestions[idx];
   if (!s) return;
   const orig = s.original;
   _removeWordFromSpellMaps(orig);
   closeSpellPopover();
   renderResult();
+  if (currentBook) {
+    try {
+      await api(`/api/books/${currentBook.id}/spellcheck/ignore`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ word: orig, whole_book: true }),
+      });
+    } catch (e) {}
+  }
   showToast(`"${orig}" ကို စာအုပ်တစ်အုပ်လုံးတွင် မှန်သည်ဟု မှတ်သားပြီးပါပြီ`);
 }
 
