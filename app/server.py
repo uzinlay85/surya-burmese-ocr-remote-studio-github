@@ -429,6 +429,10 @@ def make_handler(manager: BookManager):
                     res = manager.apply_spellcheck_changes(book_id, body.get("items") or [])
                     self._send_json(res or {"error": "Not found"}, status=200 if res is not None else 404)
                     return
+                if action == "detect-duplicates":
+                    res = manager.detect_duplicate_pages(book_id)
+                    self._send_json(res or {"error": "Not found"}, status=200 if res is not None else 404)
+                    return
 
             if len(parts) == 5 and parts[0] == "api" and parts[1] == "books" and parts[3] == "spellcheck" and parts[4] == "session":
                 body = self._read_json_body()
@@ -465,6 +469,28 @@ def make_handler(manager: BookManager):
                 if action == "update":
                     body = self._read_json_body()
                     self._send_json(manager.update_page(book_id, page_num, body) or {})
+                    return
+                if action == "delete":
+                    try:
+                        res = manager.delete_page(book_id, page_num)
+                    except ValueError as exc:
+                        self._send_json({"error": str(exc)}, status=400)
+                        return
+                    self._send_json(res or {"error": "Not found"}, status=200 if res is not None else 404)
+                    return
+                if action == "insert":
+                    qs = parse_qs(parsed.query)
+                    position = (qs.get("position") or ["after"])[0]
+                    kind = (qs.get("kind") or ["file"])[0]
+                    filename = unquote((qs.get("filename") or [self.headers.get("X-Filename") or "page.png"])[0])
+                    length = int(self.headers.get("Content-Length") or 0)
+                    raw = self.rfile.read(length) if length > 0 else b""
+                    try:
+                        res = manager.insert_pages(book_id, page_num, position=position, kind=kind, filename=filename, raw_bytes=raw)
+                    except Exception as exc:
+                        self._send_json({"error": str(exc)}, status=400)
+                        return
+                    self._send_json(res or {"error": "Not found"}, status=200 if res is not None else 404)
                     return
 
             self.send_error(404)

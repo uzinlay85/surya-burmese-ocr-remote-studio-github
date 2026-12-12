@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import difflib
 import io
 import json
 import os
@@ -252,6 +253,7 @@ class BookManager:
                     pages.append(
                         {
                             "page_num": i + 1,
+                            "pdf_page_idx": i,
                             "image_file": img_name,
                             "status": "not_read",  # not_read | reading | done | error
                             "mode": "ocr",  # ocr | text_layer | picture | skip
@@ -278,6 +280,7 @@ class BookManager:
             pages.append(
                 {
                     "page_num": 1,
+                    "pdf_page_idx": None,
                     "image_file": img_name,
                     "status": "not_read",
                     "mode": "ocr",
@@ -343,7 +346,15 @@ class BookManager:
                         with self._lock:
                             if book_id not in self._books:
                                 return
-                            fname = self._books[book_id]["pages"][i]["image_file"]
+                            pages_list = self._books[book_id].get("pages", [])
+                            fname = None
+                            for idx_p, pg in enumerate(pages_list):
+                                p_idx = pg.get("pdf_page_idx", idx_p)
+                                if p_idx == i:
+                                    fname = pg.get("image_file")
+                                    break
+                            if not fname:
+                                continue
                         p_out = pages_dir / fname
                         t_out = thumbs_dir / fname
                         if p_out.is_file() and t_out.is_file():
@@ -369,7 +380,11 @@ class BookManager:
             book = self._books.get(book_id)
             if not book or not (1 <= page_num <= len(book.get("pages", []))):
                 return None
-            fname = book["pages"][page_num - 1]["image_file"]
+            pg = book["pages"][page_num - 1]
+            fname = pg.get("image_file") or ""
+            pdf_idx = pg["pdf_page_idx"] if "pdf_page_idx" in pg else (page_num - 1)
+        if not fname:
+            return None
         bdir = self.book_dir(book_id)
         p_out = bdir / "pages" / fname
         t_out = bdir / "thumbs" / fname
@@ -377,7 +392,7 @@ class BookManager:
         if target.is_file():
             return target
         pdf_path = bdir / "source.pdf"
-        if not pdf_path.is_file():
+        if pdf_idx is None or not pdf_path.is_file():
             return None
         import pypdfium2 as pdfium
         with self._render_lock:
@@ -385,7 +400,9 @@ class BookManager:
                 return target
             pdf = pdfium.PdfDocument(str(pdf_path))
             try:
-                pil_im = pdf[page_num - 1].render(scale=2.0).to_pil()
+                if pdf_idx < 0 or pdf_idx >= len(pdf):
+                    return None
+                pil_im = pdf[pdf_idx].render(scale=2.0).to_pil()
             finally:
                 pdf.close()
             rgb = pil_im.convert("RGB")
@@ -463,8 +480,9 @@ class BookManager:
                     if not any(p["status"] == "reading" for p in book["pages"]):
                         self._paused[book_id] = True
                     return
+                target_img_file = next_page["image_file"]
                 page_num = next_page["page_num"]
-                img_path = str(self.book_dir(book_id) / "pages" / next_page["image_file"])
+                img_path = str(self.book_dir(book_id) / "pages" / target_img_file)
                 max_side = 1600 if next_page.get("retry_count", 0) % 2 == 0 else 1150
                 next_page["status"] = "reading"
                 next_page["error"] = ""
@@ -477,11 +495,18 @@ class BookManager:
                     time.sleep(delay)
                     with self._lock:
                         if self._paused.get(book_id, True):
-                            page = self._books.get(book_id, {}).get("pages", [])[page_num - 1]
-                            if page.get("status") == "reading":
+                            pages_cur = self._books.get(book_id, {}).get("pages", [])
+                            page = next((p for p in pages_cur if p.get("image_file") == target_img_file), None)
+                            if page and page.get("status") == "reading":
                                 page["status"] = "not_read"
                             return
-                self.ensure_page_rendered(book_id, page_num, thumb=False)
+                with self._lock:
+                    pages_cur = self._books.get(book_id, {}).get("pages", [])
+                    cur_p = next((p for p in pages_cur if p.get("image_file") == target_img_file), None)
+                    cur_pnum = cur_p["page_num"] if cur_p else None
+                if cur_pnum is None:
+                    break
+                self.ensure_page_rendered(book_id, cur_pnum, thumb=False)
                 try:
                     ocr_result = ocr_image_via_llama(
                         img_path, base_url=worker_url, api_key=api_key, max_side=max_side
@@ -505,8 +530,12 @@ class BookManager:
                     b["text"] = normalize_myanmar_unicode(b.get("text", ""))
                     b["html"] = normalize_myanmar_unicode(b.get("html", ""))
                 with self._lock:
-                    book = self._books[book_id]
-                    page = book["pages"][page_num - 1]
+                    book = self._books.get(book_id)
+                    if not book:
+                        return
+                    page = next((p for p in book["pages"] if p.get("image_file") == target_img_file), None)
+                    if not page:
+                        continue
                     self._apply_global_exclusions(book, blocks)
                     page["raw_html"] = raw_html
                     page["blocks"] = blocks
@@ -524,7 +553,9 @@ class BookManager:
                     book = self._books.get(book_id)
                     if not book:
                         return
-                    page = book["pages"][page_num - 1]
+                    page = next((p for p in book["pages"] if p.get("image_file") == target_img_file), None)
+                    if not page:
+                        continue
                     me = threading.current_thread()
                     other_alive = sum(
                         1 for t in self._workers.get(book_id, [])
@@ -619,6 +650,316 @@ class BookManager:
                 book["last_page"] = p
                 self._save(book_id)
             return {"ok": True, "last_page": p}
+
+    def _remap_book_page_refs(self, book: dict, mapping: Dict[int, int]) -> None:
+        total = len(book.get("pages", [])) or 1
+        for p in book.get("pages", []):
+            new_pn = p.get("page_num")
+            if isinstance(p.get("ai_suggestions"), list):
+                for s in p["ai_suggestions"]:
+                    s["page_num"] = new_pn
+            if p.get("duplicate_of") is not None:
+                mapped_dup = mapping.get(p["duplicate_of"])
+                if mapped_dup is not None:
+                    p["duplicate_of"] = mapped_dup
+                else:
+                    p.pop("duplicate_of", None)
+
+        sess = book.get("spellcheck_session")
+        if sess:
+            if isinstance(sess.get("suggestions"), list):
+                new_sugs = []
+                for s in sess["suggestions"]:
+                    npn = mapping.get(s.get("page_num"))
+                    if npn is not None:
+                        s["page_num"] = npn
+                        new_sugs.append(s)
+                sess["suggestions"] = new_sugs
+            if isinstance(sess.get("checked_pages"), list):
+                sess["checked_pages"] = sorted(
+                    {mapping[pn] for pn in sess["checked_pages"] if pn in mapping}
+                )
+            if sess.get("last_page") is not None:
+                lp = mapping.get(sess["last_page"])
+                sess["last_page"] = lp if lp is not None else max(1, min(total, int(sess["last_page"])))
+
+        if isinstance(book.get("ignored_spell_spots"), list):
+            new_spots = []
+            for spot in book["ignored_spell_spots"]:
+                parts = str(spot).split(":", 2)
+                if len(parts) == 3 and parts[0].isdigit():
+                    npn = mapping.get(int(parts[0]))
+                    if npn is not None:
+                        new_spots.append(f"{npn}:{parts[1]}:{parts[2]}")
+                else:
+                    new_spots.append(spot)
+            book["ignored_spell_spots"] = new_spots
+
+        if book.get("page_num_start_page"):
+            old_sp = int(book["page_num_start_page"])
+            if old_sp in mapping:
+                book["page_num_start_page"] = mapping[old_sp]
+            else:
+                book["page_num_start_page"] = max(1, min(total, old_sp))
+
+        if book.get("last_page"):
+            old_lp = int(book["last_page"])
+            book["last_page"] = mapping.get(old_lp, max(1, min(total, old_lp)))
+
+    def delete_page(self, book_id: str, page_num: int) -> Optional[dict]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return None
+            pages = book.get("pages", [])
+            if not (1 <= page_num <= len(pages)):
+                return None
+            if len(pages) <= 1:
+                raise ValueError("Cannot delete the only remaining page in the book")
+            old_nums = [p["page_num"] for p in pages]
+            pages.pop(page_num - 1)
+            old_nums.pop(page_num - 1)
+            mapping: Dict[int, int] = {}
+            for new_idx, (old_pn, p) in enumerate(zip(old_nums, pages), 1):
+                p["page_num"] = new_idx
+                mapping[old_pn] = new_idx
+            self._remap_book_page_refs(book, mapping)
+            self._save(book_id)
+        return self.get_book(book_id)
+
+    def insert_pages(
+        self,
+        book_id: str,
+        anchor_page_num: int,
+        position: str = "after",
+        kind: str = "file",
+        filename: str = "",
+        raw_bytes: bytes = b"",
+    ) -> Optional[dict]:
+        bdir = self.book_dir(book_id)
+        pages_dir = bdir / "pages"
+        thumbs_dir = bdir / "thumbs"
+        pages_dir.mkdir(parents=True, exist_ok=True)
+        thumbs_dir.mkdir(parents=True, exist_ok=True)
+
+        new_pages: List[dict] = []
+        uid = uuid.uuid4().hex[:8]
+        if kind == "blank":
+            fname = f"ins_{uid}_0001.jpg"
+            im = Image.new("RGB", (600, 850), (255, 255, 255))
+            im.save(pages_dir / fname, format="JPEG", quality=85)
+            th = im.copy()
+            th.thumbnail((140, 200))
+            th.save(thumbs_dir / fname, format="JPEG", quality=80)
+            blk = OCRBlock(
+                index=1,
+                label="Text",
+                kind="Paragraph",
+                bbox=[40, 40, 960, 960],
+                html="<p></p>",
+                text="",
+                excluded=False,
+            ).to_dict()
+            new_pages.append(
+                {
+                    "page_num": 0,
+                    "pdf_page_idx": None,
+                    "image_file": fname,
+                    "status": "done",
+                    "mode": "text_layer",
+                    "edited": True,
+                    "needs_check": False,
+                    "pdf_text": "",
+                    "raw_html": "<p></p>",
+                    "blocks": [blk],
+                    "original_blocks": [],
+                    "retry_count": 0,
+                    "error": "",
+                }
+            )
+        else:
+            if not raw_bytes:
+                raise ValueError("Empty file upload")
+            ext = Path(filename or "page.png").suffix.lower()
+            if ext == ".pdf":
+                import pypdfium2 as pdfium
+                tmp_pdf = bdir / f"_ins_{uid}.pdf"
+                tmp_pdf.write_bytes(raw_bytes)
+                try:
+                    pdf = pdfium.PdfDocument(str(tmp_pdf))
+                    try:
+                        for i in range(len(pdf)):
+                            fname = f"ins_{uid}_{i + 1:04d}.jpg"
+                            pg = pdf[i]
+                            pil_im = pg.render(scale=2.0).to_pil().convert("RGB")
+                            pil_im.save(pages_dir / fname, format="JPEG", quality=92)
+                            th = pil_im.copy()
+                            th.thumbnail((140, 200))
+                            th.save(thumbs_dir / fname, format="JPEG", quality=80)
+                            try:
+                                pdf_txt = pg.get_textpage().get_text_range().strip()
+                            except Exception:
+                                pdf_txt = ""
+                            new_pages.append(
+                                {
+                                    "page_num": 0,
+                                    "pdf_page_idx": None,
+                                    "image_file": fname,
+                                    "status": "not_read",
+                                    "mode": "ocr",
+                                    "edited": False,
+                                    "needs_check": False,
+                                    "pdf_text": pdf_txt,
+                                    "raw_html": "",
+                                    "blocks": [],
+                                    "original_blocks": [],
+                                    "retry_count": 0,
+                                    "error": "",
+                                }
+                            )
+                    finally:
+                        pdf.close()
+                finally:
+                    tmp_pdf.unlink(missing_ok=True)
+            else:
+                fname = f"ins_{uid}_0001.jpg"
+                im = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+                im.save(pages_dir / fname, format="JPEG", quality=92)
+                th = im.copy()
+                th.thumbnail((140, 200))
+                th.save(thumbs_dir / fname, format="JPEG", quality=80)
+                new_pages.append(
+                    {
+                        "page_num": 0,
+                        "pdf_page_idx": None,
+                        "image_file": fname,
+                        "status": "not_read",
+                        "mode": "ocr",
+                        "edited": False,
+                        "needs_check": False,
+                        "pdf_text": "",
+                        "raw_html": "",
+                        "blocks": [],
+                        "original_blocks": [],
+                        "retry_count": 0,
+                        "error": "",
+                    }
+                )
+
+        if not new_pages:
+            raise ValueError("No pages found in uploaded file")
+
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return None
+            pages = book.get("pages", [])
+            anchor = max(1, min(len(pages) or 1, int(anchor_page_num)))
+            insert_idx = (anchor - 1) if position == "before" else anchor
+            old_nums = [p["page_num"] for p in pages]
+            marker_old = old_nums + []
+            updated_pages = pages[:insert_idx] + new_pages + pages[insert_idx:]
+            updated_old_nums = marker_old[:insert_idx] + ([None] * len(new_pages)) + marker_old[insert_idx:]
+            mapping: Dict[int, int] = {}
+            for new_idx, (old_pn, p) in enumerate(zip(updated_old_nums, updated_pages), 1):
+                p["page_num"] = new_idx
+                if old_pn is not None:
+                    mapping[old_pn] = new_idx
+            book["pages"] = updated_pages
+            self._remap_book_page_refs(book, mapping)
+            self._save(book_id)
+            should_wake = (kind != "blank") and (not self._paused.get(book_id, True))
+
+        if should_wake:
+            self.start_worker(book_id)
+
+        return {
+            "ok": True,
+            "inserted_count": len(new_pages),
+            "first_page_num": insert_idx + 1,
+            "book": self.get_book(book_id),
+        }
+
+    def detect_duplicate_pages(self, book_id: str) -> Optional[dict]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return None
+            pages = book.get("pages", [])
+            bdir = self.book_dir(book_id)
+            thumbs_dir = bdir / "thumbs"
+
+            def _page_text_norm(p: dict) -> str:
+                if p.get("status") != "done" or p.get("mode") == "skip":
+                    return ""
+                parts = [
+                    (b.get("text") or "")
+                    for b in (p.get("blocks") or [])
+                    if not b.get("excluded")
+                ]
+                return re.sub(r"[\s\u200b-\u200d\ufeff]+", "", " ".join(parts))
+
+            def _thumb_vec(p: dict):
+                fn = p.get("image_file") or ""
+                if not fn:
+                    return None
+                tp = thumbs_dir / fn
+                if not tp.is_file():
+                    return None
+                try:
+                    with Image.open(tp) as im:
+                        g = im.convert("L").resize((16, 16))
+                        return list(g.getdata())
+                except Exception:
+                    return None
+
+            duplicates = []
+            prev_txt = _page_text_norm(pages[0]) if pages else ""
+            prev_vec = _thumb_vec(pages[0]) if pages else None
+
+            for i in range(1, len(pages)):
+                cur = pages[i]
+                prev = pages[i - 1]
+                cur_txt = _page_text_norm(cur)
+                cur_vec = _thumb_vec(cur)
+                matched_reason = None
+                score = 0.0
+
+                if len(prev_txt) >= 20 and len(cur_txt) >= 20:
+                    ratio = difflib.SequenceMatcher(None, prev_txt[:800], cur_txt[:800]).ratio()
+                    if ratio >= 0.85:
+                        matched_reason = "text"
+                        score = round(ratio, 3)
+
+                if not matched_reason and prev_vec is not None and cur_vec is not None:
+                    mad = sum(abs(a - b) for a, b in zip(prev_vec, cur_vec)) / (255.0 * len(prev_vec))
+                    if mad <= 0.035:
+                        matched_reason = "visual"
+                        score = round(1.0 - mad, 3)
+
+                if matched_reason and cur.get("mode") != "skip":
+                    cur["needs_check"] = True
+                    cur["duplicate_of"] = prev["page_num"]
+                    reasons = cur.setdefault("check_reasons", [])
+                    msg = f"Possible duplicate of p.{prev['page_num']}"
+                    if not any(str(r).startswith("Possible duplicate of") for r in reasons):
+                        reasons.append(msg)
+                    duplicates.append(
+                        {
+                            "page_num": cur["page_num"],
+                            "duplicate_of": prev["page_num"],
+                            "reason": matched_reason,
+                            "score": score,
+                        }
+                    )
+                else:
+                    cur.pop("duplicate_of", None)
+
+                prev_txt = cur_txt
+                prev_vec = cur_vec
+
+            self._save(book_id)
+        return {"ok": True, "count": len(duplicates), "duplicates": duplicates, "book": self.get_book(book_id)}
 
     def add_global_exclusion(self, book_id: str, pattern: str) -> Optional[dict]:
         pat = pattern.strip()

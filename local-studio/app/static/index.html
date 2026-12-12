@@ -409,6 +409,10 @@
         <button class="btn" style="justify-content:center;" onclick="readPageAgain()">Read page again</button>
         <div style="font-size:11px;color:var(--muted);">Alternates image resolution if a page needs a cleaner retry.</div>
         <button class="btn" style="justify-content:center;" onclick="togglePageAsChapter(currentPageNum)">Mark / Unmark Page as Chapter Start (အခန်းအစ)</button>
+        <div style="display:flex;gap:6px;">
+          <button class="btn" style="flex:1;justify-content:center;" onclick="openInsertPageModal()" title="လက်ရှိစာမျက်နှာ အရှေ့/အနောက်တွင် စာရွက်အသစ် ညှပ်ထည့်ရန်">+ Insert Page…</button>
+          <button class="btn btn-danger" style="flex:1;justify-content:center;" onclick="deleteCurrentPage()" title="ထပ်နေသော/မလိုအပ်သော စာမျက်နှာကို ဖျက်ရန်">🗑 Delete Page</button>
+        </div>
         <button class="btn" style="border:none;color:var(--accent);padding:4px 0;justify-content:flex-start;" onclick="undoPageEdits()">Undo my edits on this page</button>
       </div>
 
@@ -455,6 +459,7 @@
         <div style="display:flex;flex-direction:column;gap:6px;">
           <button class="btn" style="justify-content:center;font-size:12px;" onclick="openRunningHeadsModal()">Auto-Detect Headers / Footers</button>
           <button class="btn" style="justify-content:center;font-size:12px;" onclick="runSmartCheckScan()">Smart Check Scan (အမှားစစ်)</button>
+          <button class="btn" style="justify-content:center;font-size:12px;" onclick="runDetectDuplicates()">Detect Duplicate Pages (စာရွက်ထပ် စစ်ရန်)</button>
           <button class="btn" style="justify-content:center;font-size:12px;" onclick="runAutoClassifyHeadings()">Auto-Classify Chapters &amp; Sections</button>
           <button class="btn" style="justify-content:center;font-size:12px;" onclick="runCleanFalseHeadings()">Clean False Headings</button>
           <button class="btn" style="justify-content:center;font-size:12px;" onclick="openFindReplaceModal()">Global Find &amp; Replace…</button>
@@ -645,7 +650,7 @@ function showWorkspace(yes) {
 
 let _pollBusy = false;
 function _isAnyModalOpen() {
-  return ['exportModal', 'runningHeadsModal', 'modelsModal', 'findReplaceModal', 'spellCheckModal', 'geminiModal', 'aboutModal', 'localSpellModal'].some(id => {
+  return ['exportModal', 'runningHeadsModal', 'modelsModal', 'findReplaceModal', 'spellCheckModal', 'geminiModal', 'aboutModal', 'localSpellModal', 'insertPageModal'].some(id => {
     const el = document.getElementById(id);
     return el && el.style.display === 'flex';
   });
@@ -708,8 +713,9 @@ function _pageBadgeAndSub(p) {
   const a = getBookStartAnchor();
   const bp = pdfPageToBookPage(p.page_num);
   const bkPrefix = (bp !== null && (a.pdfPage > 1 || a.bookNum > 1)) ? `Bk ${bp} · ` : '';
+  const dupHint = (p.duplicate_of && !p.verified) ? ` · Dup of p.${p.duplicate_of}?` : '';
   const baseSub = p.edited ? 'Edited by you' : p.status === 'done' ? `${p.blocks.length} blocks${leftOut ? ` · ${leftOut} left out` : ''}` : p.status === 'reading' ? 'Reading now' : 'Not read yet';
-  const sub = bkPrefix + baseSub;
+  const sub = bkPrefix + baseSub + dupHint;
   return { bClass, bLabel, sub };
 }
 function renderPageList() {
@@ -3488,5 +3494,146 @@ async function applySelectedRunningHeads() {
     </div>
   </div>
 </div>
+
+<!-- Insert Page Modal -->
+<div id="insertPageModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:65;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:12px;width:440px;max-width:94vw;padding:20px 22px;box-shadow:0 16px 40px rgba(0,0,0,.22);">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <h3 style="margin:0;font-size:16px;">+ Insert Page (စာမျက်နှာ ညှပ်ထည့်ရန်)</h3>
+      <button class="btn" onclick="closeInsertPageModal()">Close</button>
+    </div>
+    <p id="insPageAnchorDesc" style="font-size:12.5px;color:#475569;margin:0 0 12px;"></p>
+    <div style="margin-bottom:10px;">
+      <div style="font-size:12px;font-weight:600;margin-bottom:4px;">ထည့်မည့်နေရာ (Position)</div>
+      <select id="insPagePos" class="field">
+        <option value="after">After current page (လက်ရှိစာမျက်နှာ၏ အနောက်တွင်)</option>
+        <option value="before">Before current page (လက်ရှိစာမျက်နှာ၏ အရှေ့တွင်)</option>
+      </select>
+    </div>
+    <div style="margin-bottom:10px;">
+      <div style="font-size:12px;font-weight:600;margin-bottom:4px;">အမျိုးအစား (Type)</div>
+      <select id="insPageKind" class="field" onchange="onInsertKindChange()">
+        <option value="file">Image / PDF File (ပုံ သို့မဟုတ် PDF ဖိုင်မှ ထည့်၍ OCR ဖတ်မည်)</option>
+        <option value="blank">Blank Text Page (စာသားအလွတ် စာမျက်နှာ — ကိုယ်တိုင်ရိုက်ထည့်ရန်)</option>
+      </select>
+    </div>
+    <div id="insPageFileWrap" style="margin-bottom:12px;">
+      <div style="font-size:12px;font-weight:600;margin-bottom:4px;">ဖိုင်ရွေးချယ်ရန် (JPG, PNG, WEBP, PDF)</div>
+      <input id="insPageFile" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" style="width:100%;font-size:12.5px;padding:6px;border:1px solid #cbd5e1;border-radius:6px;box-sizing:border-box;">
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button class="btn" onclick="closeInsertPageModal()">Cancel</button>
+      <button class="btn btn-primary" id="btnSubmitInsertPage" onclick="submitInsertPage()">Insert Page</button>
+    </div>
+  </div>
+</div>
+
+<script>
+function openInsertPageModal() {
+  if (!currentBook) return;
+  const desc = document.getElementById('insPageAnchorDesc');
+  if (desc) desc.textContent = `လက်ရှိ PDF Page ${currentPageNum} ၏ အရှေ့ သို့မဟုတ် အနောက်တွင် စာမျက်နှာအသစ် ညှပ်ထည့်ပါမည် (စာမျက်နှာနံပါတ်များ အလိုအလျောက် ညှိပေးပါမည်)။`;
+  const fi = document.getElementById('insPageFile');
+  if (fi) fi.value = '';
+  onInsertKindChange();
+  document.getElementById('insertPageModal').style.display = 'flex';
+}
+function closeInsertPageModal() {
+  document.getElementById('insertPageModal').style.display = 'none';
+}
+function onInsertKindChange() {
+  const kind = document.getElementById('insPageKind').value;
+  document.getElementById('insPageFileWrap').style.display = kind === 'file' ? 'block' : 'none';
+}
+async function submitInsertPage() {
+  if (!currentBook) return;
+  const pos = document.getElementById('insPagePos').value || 'after';
+  const kind = document.getElementById('insPageKind').value || 'file';
+  const btn = document.getElementById('btnSubmitInsertPage');
+  let raw = '';
+  let fname = 'blank.txt';
+  if (kind === 'file') {
+    const fi = document.getElementById('insPageFile');
+    const file = fi && fi.files && fi.files[0];
+    if (!file) { showToast('ပုံ (သို့) PDF ဖိုင်တစ်ခု ရွေးချယ်ပါ'); return; }
+    fname = file.name;
+    raw = file;
+  }
+  if (btn) { btn.disabled = true; btn.textContent = 'Inserting…'; }
+  try {
+    const qs = `position=${encodeURIComponent(pos)}&kind=${encodeURIComponent(kind)}&filename=${encodeURIComponent(fname)}`;
+    const r = await fetch(`/api/books/${currentBook.id}/pages/${currentPageNum}/insert?${qs}`, {
+      method: 'POST',
+      body: kind === 'file' ? raw : '',
+    });
+    const res = await r.json();
+    if (!r.ok || res.error) throw new Error(res.error || 'Insert failed');
+    currentBook = res.book;
+    currentPageNum = res.first_page_num || currentPageNum;
+    selectedBlockIdx = null;
+    undoStack = [];
+    redoStack = [];
+    syncStartPageInputs();
+    syncSpellSessionFromBook();
+    _lastListKey = '';
+    closeInsertPageModal();
+    renderAll();
+    if (kind === 'blank') setResultTab('edit');
+    showToast(`✓ စာမျက်နှာ ${res.inserted_count || 1} ခုကို Page ${currentPageNum} နေရာတွင် ညှပ်ထည့်ပြီးပါပြီ`, 3500);
+  } catch (err) {
+    showToast('Insert Error: ' + (err.message || err), 4000);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Insert Page'; }
+  }
+}
+async function deleteCurrentPage() {
+  if (!currentBook) return;
+  if ((currentBook.pages || []).length <= 1) {
+    showToast('စာအုပ်တွင် ကျန်ရှိသော နောက်ဆုံးစာမျက်နှာကို ဖျက်၍မရပါ');
+    return;
+  }
+  const ok = confirm(`PDF Page ${currentPageNum} ကို အပြီးဖျက်မည်လား?\n(နောက်စာမျက်နှာများနှင့် Bk နံပါတ်များ အလိုအလျောက် ရှေ့တိုးညှိသွားပါမည်)`);
+  if (!ok) return;
+  try {
+    const res = await api(`/api/books/${currentBook.id}/pages/${currentPageNum}/delete`, { method: 'POST' });
+    if (res && res.error) throw new Error(res.error);
+    currentBook = res;
+    currentPageNum = Math.min(currentPageNum, (currentBook.pages || []).length || 1);
+    selectedBlockIdx = null;
+    undoStack = [];
+    redoStack = [];
+    syncStartPageInputs();
+    syncSpellSessionFromBook();
+    _lastListKey = '';
+    renderAll();
+    showToast('✓ စာမျက်နှာကို ဖျက်ပြီး နံပါတ်များ ပြန်ညှိပြီးပါပြီ', 3000);
+  } catch (err) {
+    showToast('Delete Error: ' + (err.message || err), 4000);
+  }
+}
+async function runDetectDuplicates() {
+  if (!currentBook) return;
+  const st = document.getElementById('smartToolStatus');
+  if (st) st.textContent = 'စာရွက်ထပ်နေမှု ရှိ/မရှိ စစ်ဆေးနေပါသည်…';
+  try {
+    const res = await api(`/api/books/${currentBook.id}/detect-duplicates`, { method: 'POST' });
+    if (res && res.book) currentBook = res.book;
+    _lastListKey = '';
+    renderAll();
+    const cnt = (res && res.count) || 0;
+    if (cnt > 0) {
+      setFilter('check');
+      if (st) st.textContent = `ထပ်နေနိုင်သည့် စာမျက်နှာ ${cnt} ခု တွေ့ရှိသည် ("Check" တွင် ကြည့်ပါ)`;
+      showToast(`⚠ စာရွက်ထပ်နေနိုင်သည့် စာမျက်နှာ ${cnt} ခု တွေ့ရှိပါသည် — Check Tab တွင် စစ်ဆေးပြီး Delete Page ဖြင့် ဖျက်နိုင်ပါသည်`, 4500);
+    } else {
+      if (st) st.textContent = '✓ စာရွက်ထပ်နေမှု မတွေ့ပါ';
+      showToast('✓ စာရွက်ထပ်နေမှု မတွေ့ပါ', 3000);
+    }
+  } catch (err) {
+    if (st) st.textContent = 'Error: ' + (err.message || err);
+    showToast('Error: ' + (err.message || err), 4000);
+  }
+}
+</script>
 </body>
 </html>
