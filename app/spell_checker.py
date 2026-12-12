@@ -524,7 +524,14 @@ def scan_book_spelling(
 # Gemini API Context-Aware Burmese & Pali OCR Proofreader
 # ---------------------------------------------------------------------------
 
-_DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+_DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+
+
+def _mask_gemini_key(key: str) -> str:
+    k = (key or "").strip()
+    if len(k) > 12:
+        return k[:6] + "..." + k[-4:]
+    return "***" if k else ""
 
 
 def load_gemini_config(cache_root: Path) -> dict:
@@ -533,31 +540,137 @@ def load_gemini_config(cache_root: Path) -> dict:
         try:
             data = json.loads(cfg_path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
+                raw_keys = data.get("keys")
+                keys = []
+                if isinstance(raw_keys, list):
+                    for idx, item in enumerate(raw_keys, 1):
+                        if not isinstance(item, dict):
+                            continue
+                        ak = (item.get("api_key") or "").strip()
+                        if not ak:
+                            continue
+                        keys.append({
+                            "id": str(item.get("id") or f"k{idx}"),
+                            "label": (item.get("label") or f"Key {idx}").strip(),
+                            "api_key": ak,
+                            "model": (item.get("model") or _DEFAULT_GEMINI_MODEL).strip() or _DEFAULT_GEMINI_MODEL,
+                        })
+                elif (data.get("api_key") or "").strip():
+                    keys.append({
+                        "id": "k1",
+                        "label": "Key 1",
+                        "api_key": (data.get("api_key") or "").strip(),
+                        "model": (data.get("model") or _DEFAULT_GEMINI_MODEL).strip() or _DEFAULT_GEMINI_MODEL,
+                    })
+                active_id = str(data.get("active_id") or "")
+                active = next((k for k in keys if k["id"] == active_id), keys[0] if keys else None)
                 return {
-                    "api_key": (data.get("api_key") or "").strip(),
-                    "model": (data.get("model") or _DEFAULT_GEMINI_MODEL).strip() or _DEFAULT_GEMINI_MODEL,
+                    "active_id": active["id"] if active else "",
+                    "api_key": active["api_key"] if active else "",
+                    "model": active["model"] if active else ((data.get("model") or _DEFAULT_GEMINI_MODEL).strip() or _DEFAULT_GEMINI_MODEL),
+                    "keys": keys,
                 }
         except Exception:
             pass
-    return {"api_key": "", "model": _DEFAULT_GEMINI_MODEL}
+    return {"active_id": "", "api_key": "", "model": _DEFAULT_GEMINI_MODEL, "keys": []}
 
 
-def save_gemini_config(cache_root: Path, api_key: str, model: str = _DEFAULT_GEMINI_MODEL, clear: bool = False) -> dict:
+def _write_gemini_config(cache_root: Path, cfg: dict) -> dict:
     cfg_path = cache_root / "gemini_config.json"
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    keys = cfg.get("keys") or []
+    active_id = cfg.get("active_id") or (keys[0]["id"] if keys else "")
+    active = next((k for k in keys if k["id"] == active_id), keys[0] if keys else None)
+    payload = {
+        "active_id": active["id"] if active else "",
+        "api_key": active["api_key"] if active else "",
+        "model": active["model"] if active else _DEFAULT_GEMINI_MODEL,
+        "keys": keys,
+    }
+    cfg_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return payload
+
+
+def save_gemini_config(
+    cache_root: Path,
+    api_key: str = "",
+    model: str = _DEFAULT_GEMINI_MODEL,
+    clear: bool = False,
+    action: str = "",
+    key_id: str = "",
+    label: str = "",
+) -> dict:
+    import uuid
+    cfg = load_gemini_config(cache_root)
+    keys = list(cfg.get("keys") or [])
     clean_model = (model or _DEFAULT_GEMINI_MODEL).strip() or _DEFAULT_GEMINI_MODEL
-    if clear:
-        data = {"api_key": "", "model": _DEFAULT_GEMINI_MODEL}
-        cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        return data
     clean_key = (api_key or "").strip()
-    # Preserve existing key if user left api_key blank while changing model
-    if not clean_key and cfg_path.is_file():
-        prev = load_gemini_config(cache_root)
-        clean_key = prev.get("api_key", "")
-    data = {"api_key": clean_key, "model": clean_model}
-    cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    return data
+    clean_label = (label or "").strip()
+
+    if clear:
+        return _write_gemini_config(cache_root, {"active_id": "", "keys": []})
+
+    if action == "select" and key_id:
+        if any(k["id"] == key_id for k in keys):
+            cfg["active_id"] = key_id
+            return _write_gemini_config(cache_root, cfg)
+
+    if action == "delete" and key_id:
+        keys = [k for k in keys if k["id"] != key_id]
+        if cfg.get("active_id") == key_id:
+            cfg["active_id"] = keys[0]["id"] if keys else ""
+        cfg["keys"] = keys
+        return _write_gemini_config(cache_root, cfg)
+
+    if action == "add" and clean_key:
+        existing = next((k for k in keys if k["api_key"] == clean_key), None)
+        if existing:
+            existing["model"] = clean_model
+            if clean_label:
+                existing["label"] = clean_label
+            cfg["active_id"] = existing["id"]
+        else:
+            new_id = f"k_{uuid.uuid4().hex[:6]}"
+            keys.append({
+                "id": new_id,
+                "label": clean_label or f"Key {len(keys) + 1}",
+                "api_key": clean_key,
+                "model": clean_model,
+            })
+            cfg["active_id"] = new_id
+        cfg["keys"] = keys
+        return _write_gemini_config(cache_root, cfg)
+
+    # Default update/save behavior
+    active_id = key_id or cfg.get("active_id") or ""
+    active = next((k for k in keys if k["id"] == active_id), None)
+    if clean_key:
+        if active and active["api_key"] == clean_key:
+            active["model"] = clean_model
+            if clean_label:
+                active["label"] = clean_label
+        else:
+            existing = next((k for k in keys if k["api_key"] == clean_key), None)
+            if existing:
+                existing["model"] = clean_model
+                if clean_label:
+                    existing["label"] = clean_label
+                cfg["active_id"] = existing["id"]
+            else:
+                new_id = f"k_{uuid.uuid4().hex[:6]}"
+                keys.append({
+                    "id": new_id,
+                    "label": clean_label or f"Key {len(keys) + 1}",
+                    "api_key": clean_key,
+                    "model": clean_model,
+                })
+                cfg["active_id"] = new_id
+    elif active:
+        active["model"] = clean_model
+        if clean_label:
+            active["label"] = clean_label
+    cfg["keys"] = keys
+    return _write_gemini_config(cache_root, cfg)
 
 
 def _call_gemini_json(api_key: str, model: str, prompt_text: str, timeout: float = 60.0) -> list:
@@ -736,6 +849,20 @@ def gemini_check_pages(
                     if _is_retryable_err(str(err2)):
                         continue
                     break
+            # If still failing on 429/503 and user has another saved API key, rotate to it!
+            if items is None:
+                all_keys = [k for k in (cfg.get("keys") or []) if k.get("api_key") and k.get("api_key") != api_key]
+                for alt in all_keys:
+                    try:
+                        alt_model = alt.get("model") or model
+                        items = _call_gemini_json(alt["api_key"], alt_model, prompt)
+                        api_key = alt["api_key"]
+                        model = alt_model
+                        save_gemini_config(cache_root, action="select", key_id=alt["id"])
+                        break
+                    except RuntimeError as err3:
+                        last_fb_err = err3
+                        continue
             if items is None:
                 msg_fb = str(last_fb_err)
                 if "HTTP 429" in msg_fb:
@@ -826,12 +953,20 @@ def _score_gemini_model_for_proofreading(model_id: str) -> tuple:
     return (0 if is_exp else 1, ver, tier, 0 if is_latest_alias else 1, model_id)
 
 
-def list_gemini_models(cache_root: Path, api_key: str = "") -> dict:
+def list_gemini_models(cache_root: Path, api_key: str = "", key_id: str = "") -> dict:
     """Fetch available generateContent models from Gemini API and rank best for spellcheck."""
     import urllib.error
     import urllib.request
 
-    key = (api_key or "").strip() or load_gemini_config(cache_root).get("api_key", "")
+    key = (api_key or "").strip()
+    if not key:
+        cfg = load_gemini_config(cache_root)
+        if key_id:
+            match = next((k for k in (cfg.get("keys") or []) if k.get("id") == key_id), None)
+            if match:
+                key = match.get("api_key", "")
+        if not key:
+            key = cfg.get("api_key", "")
     if not key:
         raise RuntimeError("API Key ထည့်သွင်းပေးပါ။")
 

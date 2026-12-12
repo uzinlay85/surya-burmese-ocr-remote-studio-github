@@ -1427,12 +1427,46 @@ class BookManager:
 
     def get_gemini_config_public(self) -> dict:
         cfg = load_gemini_config(self.root_dir)
+        active_id = cfg.get("active_id") or ""
+        keys_pub = []
+        for k in cfg.get("keys") or []:
+            ak = k.get("api_key") or ""
+            masked = (ak[:6] + "..." + ak[-4:]) if len(ak) > 12 else ("***" if ak else "")
+            keys_pub.append({
+                "id": k.get("id") or "",
+                "label": k.get("label") or "Key",
+                "masked_key": masked,
+                "model": k.get("model") or "gemini-2.5-flash",
+                "active": (k.get("id") == active_id),
+            })
         key = cfg.get("api_key") or ""
         masked = (key[:6] + "..." + key[-4:]) if len(key) > 12 else ("***" if key else "")
-        return {"has_key": bool(key), "masked_key": masked, "model": cfg.get("model", "gemini-2.5-flash")}
+        return {
+            "has_key": bool(key),
+            "masked_key": masked,
+            "model": cfg.get("model", "gemini-2.5-flash"),
+            "active_id": active_id,
+            "keys": keys_pub,
+        }
 
-    def set_gemini_config(self, api_key: str, model: str, clear: bool = False) -> dict:
-        save_gemini_config(self.root_dir, api_key, model, clear=clear)
+    def set_gemini_config(
+        self,
+        api_key: str = "",
+        model: str = "gemini-2.5-flash",
+        clear: bool = False,
+        action: str = "",
+        key_id: str = "",
+        label: str = "",
+    ) -> dict:
+        save_gemini_config(
+            self.root_dir,
+            api_key=api_key,
+            model=model,
+            clear=clear,
+            action=action,
+            key_id=key_id,
+            label=label,
+        )
         return self.get_gemini_config_public()
 
     def ai_spellcheck_book(self, book_id: str, page_num: Optional[int] = None, skip_checked: bool = False, force: bool = False) -> Optional[dict]:
@@ -1558,5 +1592,5 @@ class BookManager:
             out["partial_error"] = res["partial_error"]
         return out
 
-    def fetch_gemini_models(self, api_key: str = "") -> dict:
-        return list_gemini_models(self.root_dir, api_key=api_key)
+    def fetch_gemini_models(self, api_key: str = "", key_id: str = "") -> dict:
+        return list_gemini_models(self.root_dir, api_key=api_key, key_id=key_id)

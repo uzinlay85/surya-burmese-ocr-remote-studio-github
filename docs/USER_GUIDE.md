@@ -27,7 +27,7 @@ App ကို စဖွင့်ချိန်တွင် မြင်ရသ�
 | **`⛶ Focus`** | ဘေး Sidebar ၂ ခုလုံးကို ပိတ်ပြီး PDF နှင့် Result ၂ ကော်လံတည်း အပြည့်ကြည့်၍ စာတိုက်ဆိုင်ရန် (Shortcut: **`F`**) |
 | **`↶ Undo` / `↷ Redo`** | စာသားပြင်ဆင်မှု/Spell Check အစားထိုးမှုများကို နောက်ပြန်ဆုတ်ရန် (**`Ctrl+Z`**) နှင့် ပြန်ရှေ့တိုးရန် (**`Ctrl+Shift+Z`** / **`Ctrl+Y`**) |
 | **`Colab GPU URL`** | Colab / Kaggle Remote T4 GPU ချိတ်ဆက်သည့် Modal ဖွင့်ရန် (`Worker 1`, `Worker 2`, `Pages read at once per worker: 1 or 2`, **`Test Connection`**, **`Save & Connect`**) |
-| **`✨ Gemini API`** | Gemini AI Key နှင့် Model ရွေးချယ်သည့် Modal ဖွင့်ရန် (API Key, Model Dropdown, **`Refresh Models`**, **`Save`**) |
+| **`✨ Gemini API`** | Gemini AI Key ၁ ခုထက်ပို၍ ထည့်သိမ်းခြင်း (`Label`, `+ Add Key`, `Use` ဖြင့် Key ပြောင်းသုံးခြင်း, `🗑` တစ်ခုချင်းဖျက်ခြင်း), Model Dropdown (`Load Models`), နှင့် `429`/`503` ဖြစ်ပါက အခြား Key သို့ Auto-Rotate လုပ်ပေးသည့် Modal |
 | **`ⓘ About`** | App ဗားရှင်း၊ Credits နှင့် Shortcut အကျဉ်းကြည့်ရန် |
 | **`Pause` / `Resume`** | Background OCR ဖတ်နေခြင်းကို ခေတ္တရပ်နားရန် / ပြန်စရန် |
 | **`Export ▾`** | စာအုပ်ကို ဖိုင်အဖြစ် ထုတ်ယူရန် (အသေးစိတ်ကို အောက်တွင် ကြည့်ပါ) |

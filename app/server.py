@@ -114,9 +114,8 @@ def make_handler(manager: BookManager):
                 return
 
             if path == "/api/gemini/models":
-                body = self._read_json_body()
                 try:
-                    res = manager.fetch_gemini_models(body.get("api_key", ""))
+                    res = manager.fetch_gemini_models()
                     self._send_json(res)
                 except Exception as exc:
                     self._send_json({"error": str(exc)}, status=400)
@@ -254,9 +253,25 @@ def make_handler(manager: BookManager):
                 self._send_json(res)
                 return
 
+            if path == "/api/gemini/models":
+                body = self._read_json_body()
+                try:
+                    res = manager.fetch_gemini_models(body.get("api_key", ""), key_id=body.get("key_id", ""))
+                    self._send_json(res)
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                return
+
             if path == "/api/gemini/config":
                 body = self._read_json_body()
-                res = manager.set_gemini_config(body.get("api_key", ""), body.get("model", "gemini-3.5-flash-lite"), clear=bool(body.get("clear")))
+                res = manager.set_gemini_config(
+                    api_key=body.get("api_key", ""),
+                    model=body.get("model", "gemini-2.5-flash"),
+                    clear=bool(body.get("clear")),
+                    action=body.get("action", ""),
+                    key_id=body.get("key_id", ""),
+                    label=body.get("label", ""),
+                )
                 self._send_json(res)
                 return
 
