@@ -29,12 +29,21 @@ _PALI_ENDING_RE = re.compile(r"(သ္မိံ|ဿ|န္တိ|တော|ဧ�
 
 # Standard Myanmar syllable regex (handles medials, vowels, stacked consonants, and asat/killer)
 _MY_SYLLABLE_RE = re.compile(
-    r"(?:[\u1000-\u1021\u1023-\u1027\u1029-\u102A\u103F\u104E]"
-    r"(?:\u1039[\u1000-\u1021])?"
+    r"(?:(?:\u1004\u103A\u1039)?[\u1000-\u1021\u1023-\u1027\u1029-\u102A\u103F\u104C-\u104F]"
+    r"(?:\u1039[\u1000-\u1021])*"
     r"[\u103B-\u103E]*"
     r"[\u102B-\u1038]*"
     r"(?:[\u1000-\u1021][\u1037\u1038]*\u103A[\u1037\u1038]*)*)"
 )
+
+# Core Theravada Pali / Dhamma / Classical Burmese whitelist so valid terms are never falsely flagged
+_DHAMMA_PALI_WORDS = {
+    "သံဃာ", "ဝိပဿနာ", "ပညာ", "သမာဓိ", "သီလ", "နိဗ္ဗာန်", "မဂ္ဂင်", "ဗုဒ္ဓ", "ဓမ္မ", "သံဃ",
+    "ပါဠိ", "အဋ္ဌကထာ", "ဋီကာ", "နိဿယ", "တရားတော်", "သင်္ချိုင်း", "ဟူ၏", "သတည်း", "၌", "၍",
+    "၎င်း", "ဗျဉ်း", "သရ", "သန္ဓိ", "ဝိဘတ်", "ကာရိကာ", "ပုဒ်", "ဝါကျ", "အနက်", "သုတ္တန်",
+    "ဝိနည်း", "အဘိဓမ္မာ", "ကမ္မဋ္ဌာန်း", "ဘာဝနာ", "သစ္စာ", "မေတ္တာ", "ကရုဏာ", "မုဒိတာ", "ဥပေက္ခာ",
+    "အနိစ္စ", "ဒုက္ခ", "အနတ္တ", "ပဋိစ္စသမုပ္ပါဒ်", "သာသနာ", "ဘုရား", "ရဟန္တာ", "ပုဂ္ဂိုလ်", "တက္ကသိုလ်",
+}
 
 # Common Burmese OCR visual confusions (character-level swaps)
 _OCR_CONFUSION_PAIRS = [
@@ -151,6 +160,7 @@ def _ensure_deps_and_model(cache_root: Path) -> Tuple[str, Path]:
             "saturngod/myanmar_spelling_checker",
             local_dir=str(model_root),
             allow_patterns=["*.py", "final_small/*"],
+            revision="main",
         )
     )
     return str(repo_dir), repo_dir
@@ -235,8 +245,8 @@ def _check_text_enhanced(
                 changes.append((tok, cached))
             continue
 
-        # 1. Word-level dictionary check (myanmar-words)
-        if _WORD_SET and tok in _WORD_SET:
+        # 1. Word-level dictionary check (myanmar-words + Dhamma/Pali core whitelist)
+        if tok in _DHAMMA_PALI_WORDS or (_WORD_SET and tok in _WORD_SET):
             if token_cache is not None:
                 token_cache[tok] = None
             continue
@@ -258,7 +268,8 @@ def _check_text_enhanced(
 
         # 3. Syllable-level check (OCR confusion rules first, then SymSpell)
         sylls = _split_myanmar_syllables(tok)
-        if not sylls:
+        if not sylls or "".join(sylls) != tok:
+            # Never alter tokens if syllable split lost/altered any character (e.g. kinzi/classical forms)
             if token_cache is not None:
                 token_cache[tok] = None
             continue
@@ -404,7 +415,7 @@ def _call_gemini_json(api_key: str, model: str, prompt_text: str, timeout: float
     import urllib.error
     import urllib.request
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     payload = {
         "contents": [{"role": "user", "parts": [{"text": prompt_text}]}],
         "generationConfig": {
@@ -418,7 +429,7 @@ def _call_gemini_json(api_key: str, model: str, prompt_text: str, timeout: float
         req = urllib.request.Request(
             url,
             data=raw,
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
             method="POST",
         )
         try:
@@ -624,8 +635,8 @@ def list_gemini_models(cache_root: Path, api_key: str = "") -> dict:
     if not key:
         raise RuntimeError("API Key ထည့်သွင်းပေးပါ။")
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models?key={key}&pageSize=100"
-    req = urllib.request.Request(url, method="GET")
+    url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100"
+    req = urllib.request.Request(url, headers={"x-goog-api-key": key}, method="GET")
     try:
         with urllib.request.urlopen(req, timeout=15.0) as resp:
             data = json.loads(resp.read().decode("utf-8"))

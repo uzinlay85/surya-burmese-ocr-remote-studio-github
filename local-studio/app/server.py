@@ -11,7 +11,7 @@ import threading
 from urllib.parse import parse_qs, quote, unquote, urlparse
 import webbrowser
 
-from .book_store import BookManager
+from .book_store import BookManager, is_valid_book_id
 from .exporters import (
     export_docx_bytes,
     export_chapters_docx_zip,
@@ -62,7 +62,25 @@ def make_handler(manager: BookManager):
             raw = self.rfile.read(length) if length > 0 else b"{}"
             return json.loads(raw.decode("utf-8"))
 
+        def _check_local_origin(self, require_same_origin: bool = False) -> bool:
+            host = (self.headers.get("Host") or "").split(":")[0].lower()
+            if host and host not in ("127.0.0.1", "localhost", "[::1]"):
+                self._send_json({"error": "Forbidden host"}, status=403)
+                return False
+            if require_same_origin:
+                for hdr in ("Origin", "Referer"):
+                    val = self.headers.get(hdr)
+                    if val:
+                        u = urlparse(val)
+                        h = (u.hostname or "").lower()
+                        if h not in ("127.0.0.1", "localhost", "::1"):
+                            self._send_json({"error": "Forbidden cross-origin request"}, status=403)
+                            return False
+            return True
+
         def do_GET(self) -> None:
+            if not self._check_local_origin(False):
+                return
             parsed = urlparse(self.path)
             path = parsed.path
 
@@ -92,7 +110,7 @@ def make_handler(manager: BookManager):
                 return
 
             if path == "/api/remote/config":
-                self._send_json({"workers": manager.get_remote_workers(), "concurrency": manager.get_concurrency()})
+                self._send_json({"workers": manager.get_remote_workers_masked(), "concurrency": manager.get_concurrency()})
                 return
 
             if path == "/api/gemini/models":
@@ -113,6 +131,10 @@ def make_handler(manager: BookManager):
                 return
 
             parts = [p for p in path.split("/") if p]
+            if len(parts) >= 3 and parts[0] == "api" and parts[1] == "books":
+                if not is_valid_book_id(parts[2]):
+                    self._send_json({"error": "Invalid book_id"}, status=400)
+                    return
             if len(parts) == 3 and parts[0] == "api" and parts[1] == "books":
                 book = manager.get_book(parts[2])
                 if not book:
@@ -165,9 +187,10 @@ def make_handler(manager: BookManager):
                         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                         f"{stem}.docx",
                     )
+                    return
                 elif fmt == "chapters_zip":
                     data = export_chapters_docx_zip(book, manager.book_dir(book_id) / "pages")
-                    self._send_bytes(data, "application/zip", f"{safe_name}_chapters.zip")
+                    self._send_bytes(data, "application/zip", f"{stem}_chapters.zip")
                     return
                 if fmt == "epub":
                     data = export_epub_bytes(book, manager.book_dir(book_id) / "pages")
@@ -201,6 +224,8 @@ def make_handler(manager: BookManager):
             self.send_error(404)
 
         def do_POST(self) -> None:
+            if not self._check_local_origin(True):
+                return
             parsed = urlparse(self.path)
             path = parsed.path
             parts = [p for p in path.split("/") if p]
@@ -212,7 +237,7 @@ def make_handler(manager: BookManager):
                 for w in saved:
                     ok, msg = check_llama_server(w["url"], w.get("api_key", ""), timeout=5.0)
                     results.append({"url": w["url"], "ok": ok, "message": msg})
-                self._send_json({"workers": saved, "concurrency": manager.get_concurrency(), "results": results})
+                self._send_json({"workers": manager.get_remote_workers_masked(), "concurrency": manager.get_concurrency(), "results": results})
                 return
 
             if path == "/api/spellcheck/global-ignore":
@@ -229,7 +254,14 @@ def make_handler(manager: BookManager):
 
             if path == "/api/remote/test":
                 body = self._read_json_body()
-                ok, msg = check_llama_server(body.get("url", ""), body.get("api_key", ""), timeout=6.0)
+                t_url = (body.get("url") or "").strip().rstrip("/")
+                t_key = (body.get("api_key") or "").strip()
+                if not t_key or t_key == "***" or ("..." in t_key and len(t_key) <= 15):
+                    for w in manager.get_remote_workers():
+                        if w.get("url") == t_url:
+                            t_key = w.get("api_key", "")
+                            break
+                ok, msg = check_llama_server(t_url, t_key, timeout=6.0)
                 self._send_json({"ok": ok, "message": msg})
                 return
 
@@ -250,6 +282,11 @@ def make_handler(manager: BookManager):
                 except Exception as exc:
                     self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
                 return
+
+            if len(parts) >= 3 and parts[0] == "api" and parts[1] == "books" and parts[2] != "upload":
+                if not is_valid_book_id(parts[2]):
+                    self._send_json({"error": "Invalid book_id"}, status=400)
+                    return
 
             # /api/books/<id>/pause | resume | exclude | unexclude | delete
             if len(parts) == 4 and parts[0] == "api" and parts[1] == "books":
@@ -274,6 +311,11 @@ def make_handler(manager: BookManager):
                     body = self._read_json_body()
                     pat = body.get("pattern") or body.get("text") or ""
                     self._send_json(manager.remove_global_exclusion(book_id, pat) or {})
+                    return
+                if action == "last-page":
+                    body = self._read_json_body()
+                    res = manager.set_last_page(book_id, int(body.get("page_num") or 1))
+                    self._send_json(res or {"error": "Not found"}, status=200 if res else 404)
                     return
                 if action == "delete":
                     manager.delete_book(book_id)
@@ -409,8 +451,13 @@ def make_handler(manager: BookManager):
             self.send_error(404)
 
         def do_DELETE(self) -> None:
+            if not self._check_local_origin(True):
+                return
             parts = [p for p in urlparse(self.path).path.split("/") if p]
             if len(parts) == 3 and parts[0] == "api" and parts[1] == "books":
+                if not is_valid_book_id(parts[2]):
+                    self._send_json({"error": "Invalid book_id"}, status=400)
+                    return
                 ok = manager.delete_book(parts[2])
                 self._send_json({"ok": ok}, status=200 if ok else 404)
                 return

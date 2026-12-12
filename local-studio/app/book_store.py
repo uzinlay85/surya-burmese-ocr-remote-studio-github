@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import threading
 import time
@@ -28,6 +29,13 @@ from .myanmar_tools import (
     heading_pattern_signature,
     scan_book_quality,
 )
+
+
+BOOK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
+
+
+def is_valid_book_id(book_id: str) -> bool:
+    return bool(book_id and BOOK_ID_RE.match(book_id))
 
 
 def get_app_data_dir() -> Path:
@@ -78,15 +86,33 @@ class BookManager:
         with self._lock:
             return copy.deepcopy(self._remote_workers)
 
+    def get_remote_workers_masked(self) -> List[dict]:
+        with self._lock:
+            out = []
+            for w in self._remote_workers:
+                k = (w.get("api_key") or "").strip()
+                if len(k) > 10:
+                    masked = k[:4] + "..." + k[-4:]
+                elif k:
+                    masked = "***"
+                else:
+                    masked = ""
+                out.append({"url": w["url"], "api_key": masked, "has_key": bool(k)})
+            return out
+
     def get_concurrency(self) -> int:
         with self._lock:
             return self._concurrency
 
     def set_remote_workers(self, workers: List[dict], concurrency: int | None = None) -> List[dict]:
+        with self._lock:
+            existing_by_url = {w["url"]: w.get("api_key", "") for w in self._remote_workers}
         cleaned = []
         for w in workers:
             url = (w.get("url") or "").strip().rstrip("/")
             key = (w.get("api_key") or "").strip()
+            if key == "***" or ("..." in key and len(key) <= 15):
+                key = existing_by_url.get(url, "")
             if url:
                 cleaned.append({"url": url, "api_key": key})
         with self._lock:
@@ -99,19 +125,32 @@ class BookManager:
             return copy.deepcopy(self._remote_workers)
 
     def _load_existing(self) -> None:
-        for proj in self.root_dir.glob("*/project.json"):
-            try:
-                data = json.loads(proj.read_text(encoding="utf-8"))
-                # Reset any stuck "reading" status from an unclean shutdown
-                for p in data.get("pages", []):
-                    if p.get("status") == "reading":
-                        p["status"] = "not_read"
-                self._books[data["id"]] = data
-                self._paused[data["id"]] = True
-            except Exception:
-                pass
+        for bdir in self.root_dir.iterdir():
+            if not bdir.is_dir() or not is_valid_book_id(bdir.name):
+                continue
+            proj = bdir / "project.json"
+            bak = bdir / "project.json.bak"
+            data = None
+            for candidate in (proj, bak):
+                if candidate.is_file():
+                    try:
+                        data = json.loads(candidate.read_text(encoding="utf-8"))
+                        if candidate == bak and data:
+                            proj.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+                        break
+                    except Exception:
+                        data = None
+            if not isinstance(data, dict) or not data.get("id"):
+                continue
+            for p in data.get("pages", []):
+                if p.get("status") == "reading":
+                    p["status"] = "not_read"
+            self._books[data["id"]] = data
+            self._paused[data["id"]] = True
 
     def book_dir(self, book_id: str) -> Path:
+        if not is_valid_book_id(book_id):
+            raise ValueError(f"Invalid book_id: {book_id}")
         return self.root_dir / book_id
 
     def _save(self, book_id: str) -> None:
@@ -120,9 +159,20 @@ class BookManager:
             return
         d = self.book_dir(book_id)
         d.mkdir(parents=True, exist_ok=True)
-        (d / "project.json").write_text(
-            json.dumps(book, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
+        target = d / "project.json"
+        tmp = d / "project.json.tmp"
+        bak = d / "project.json.bak"
+        payload = json.dumps(book, indent=2, ensure_ascii=False)
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(payload)
+            f.flush()
+            os.fsync(f.fileno())
+        if target.is_file():
+            try:
+                shutil.copy2(target, bak)
+            except Exception:
+                pass
+        os.replace(tmp, target)
 
     def list_books(self) -> List[dict]:
         with self._lock:
@@ -319,10 +369,34 @@ class BookManager:
                 next_page["error"] = ""
 
             t0 = time.time()
-            try:
-                raw_html, blocks_obj = ocr_image_via_llama(
-                    img_path, base_url=worker_url, api_key=api_key, max_side=max_side
-                )
+            last_exc = None
+            ocr_result = None
+            for attempt, delay in enumerate((0, 2, 5, 10)):
+                if delay:
+                    time.sleep(delay)
+                    with self._lock:
+                        if self._paused.get(book_id, True):
+                            page = self._books.get(book_id, {}).get("pages", [])[page_num - 1]
+                            if page.get("status") == "reading":
+                                page["status"] = "not_read"
+                            return
+                try:
+                    ocr_result = ocr_image_via_llama(
+                        img_path, base_url=worker_url, api_key=api_key, max_side=max_side
+                    )
+                    break
+                except Exception as exc:
+                    last_exc = exc
+                    msg_low = str(exc).lower()
+                    transient = any(
+                        tok in msg_low
+                        for tok in ("429", "500", "502", "503", "504", "timeout", "timed out", "connection", "reset", "remote", "eof")
+                    )
+                    if not transient or attempt == 3:
+                        break
+
+            if ocr_result is not None:
+                raw_html, blocks_obj = ocr_result
                 elapsed = time.time() - t0
                 blocks = [b.to_dict() for b in blocks_obj]
                 for b in blocks:
@@ -343,14 +417,28 @@ class BookManager:
                         0.7 * book.get("avg_sec_per_page", 6.5) + 0.3 * elapsed, 2
                     )
                     self._save(book_id)
-            except Exception as exc:
+            else:
                 with self._lock:
-                    book = self._books[book_id]
+                    book = self._books.get(book_id)
+                    if not book:
+                        return
                     page = book["pages"][page_num - 1]
-                    page["status"] = "error"
-                    page["needs_check"] = True
-                    page["error"] = str(exc)
-                    self._paused[book_id] = True
+                    me = threading.current_thread()
+                    other_alive = sum(
+                        1 for t in self._workers.get(book_id, [])
+                        if t is not me and t.is_alive()
+                    )
+                    retries = int(page.get("retry_count") or 0)
+                    if other_alive > 0 and retries < 2:
+                        page["status"] = "not_read"
+                        page["retry_count"] = retries + 1
+                        page["error"] = f"Worker quarantined after retry: {last_exc}"
+                    else:
+                        page["status"] = "error"
+                        page["needs_check"] = True
+                        page["error"] = str(last_exc)
+                        if other_alive == 0:
+                            self._paused[book_id] = True
                     self._save(book_id)
                 return
 
@@ -396,12 +484,28 @@ class BookManager:
             if "blocks" in patch:
                 page["blocks"] = patch["blocks"]
                 page["edited"] = True
+            if "verified" in patch:
+                page["verified"] = bool(patch["verified"])
+                if page["verified"]:
+                    page["needs_check"] = False
             if patch.get("undo"):
                 if page.get("original_blocks"):
                     page["blocks"] = copy.deepcopy(page["original_blocks"])
                     page["edited"] = False
+                    page["verified"] = False
             self._save(book_id)
         return self.get_book(book_id)
+
+    def set_last_page(self, book_id: str, page_num: int) -> Optional[dict]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return None
+            p = max(1, min(len(book.get("pages", [])) or 1, int(page_num)))
+            if book.get("last_page") != p:
+                book["last_page"] = p
+                self._save(book_id)
+            return {"ok": True, "last_page": p}
 
     def add_global_exclusion(self, book_id: str, pattern: str) -> Optional[dict]:
         pat = pattern.strip()
@@ -637,6 +741,8 @@ class BookManager:
                     "engine": book["spellcheck_session"]["engine"],
                     "suggestions": new_sugs,
                     "newly_scanned_pages": len(scanned_pages),
+                    "checked_pages": book["spellcheck_session"]["checked_pages"],
+                    "checked_count": len(book["spellcheck_session"]["checked_pages"]),
                 }
             else:
                 book["spellcheck_session"] = {
@@ -651,6 +757,8 @@ class BookManager:
                     "engine": res.get("engine", "symspell_only"),
                     "suggestions": res.get("suggestions", []),
                     "newly_scanned_pages": len(scanned_pages),
+                    "checked_pages": book["spellcheck_session"]["checked_pages"],
+                    "checked_count": len(book["spellcheck_session"]["checked_pages"]),
                 }
             self._save(book_id)
             return out

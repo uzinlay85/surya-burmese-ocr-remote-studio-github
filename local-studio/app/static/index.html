@@ -129,6 +129,8 @@
   .b-reading { background: var(--blue-bg); color: var(--blue-fg); }
   .b-wait { background: var(--gray-bg); color: var(--gray-fg); }
   .b-err { background: var(--danger-bg); color: var(--danger-fg); }
+  .b-verified { background: #e0f2fe; color: #0369a1; }
+  .sc-mark.sc-active { outline: 2px solid #2563eb; background: #dbeafe; }
 
   /* Col 2: PDF Viewer with bbox overlays */
   .pdf-scroll { flex: 1; overflow: auto; background: #eef1f5; padding: 14px; text-align: center; }
@@ -314,6 +316,16 @@
       <button class="pill active" data-filter="all" onclick="setFilter('all')">All <span id="cntAll">0</span></button>
       <button class="pill" data-filter="check" onclick="setFilter('check')">Check <span id="cntCheck">0</span></button>
       <button class="pill" data-filter="edited" onclick="setFilter('edited')">Edited <span id="cntEdited">0</span></button>
+      <button class="pill" data-filter="verified" onclick="setFilter('verified')">Verified <span id="cntVerified">0</span></button>
+    </div>
+    <div id="startPageBar" style="display:flex;align-items:center;gap:4px;padding:6px 8px;border-bottom:1px solid var(--border);background:#f8fafc;font-size:11px;flex-wrap:wrap;">
+      <span style="color:var(--muted);font-weight:600;" title="စာအုပ်စာမျက်နှာ စတင်မည့် PDF စာမျက်နှာ">Start:</span>
+      <span style="color:var(--muted);">PDF</span>
+      <input id="wsStartPdf" type="text" inputmode="numeric" value="1" title="စာအုပ်စာမျက်နှာ စမည့် PDF page" style="width:38px;padding:2px 4px;border:1px solid #cbd5e1;border-radius:4px;font-size:11px;text-align:center;" onkeydown="if(event.key==='Enter')saveStartPageFromWorkspace()">
+      <span style="color:var(--muted);">= #</span>
+      <input id="wsStartNum" type="text" inputmode="numeric" value="1" title="စတင်မည့် စာအုပ်စာမျက်နှာ နံပါတ်" style="width:38px;padding:2px 4px;border:1px solid #cbd5e1;border-radius:4px;font-size:11px;text-align:center;" onkeydown="if(event.key==='Enter')saveStartPageFromWorkspace()">
+      <button type="button" class="btn" style="padding:2px 5px;font-size:10.5px;" onclick="useCurrentAsStartPdf()" title="လက်ရှိ PDF စာမျက်နှာကို ယူရန်">Here</button>
+      <button type="button" class="btn btn-primary" style="padding:2px 7px;font-size:10.5px;" onclick="saveStartPageFromWorkspace()" title="Start Page Number သိမ်းဆည်းရန်">Set</button>
     </div>
     <div class="page-list" id="pageList"></div>
   </div>
@@ -321,7 +333,15 @@
   <!-- Column 2: PDF Viewer -->
   <div class="pane">
     <div class="pane-head">
-      <div style="display:flex;align-items:center;gap:4px;"><button class="btn" style="padding:2px 6px;font-size:11px;" title="Previous page (↑)" onclick="stepPage(-1)">◀</button><span class="pane-title" id="pdfTitle">PDF · page 1</span><button class="btn" style="padding:2px 6px;font-size:11px;" title="Next page (↓)" onclick="stepPage(1)">▶</button></div>
+      <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+        <button class="btn" style="padding:2px 6px;font-size:11px;" title="Previous page (↑)" onclick="stepPage(-1)">◀</button>
+        <span class="pane-title" id="pdfTitle">PDF · page 1</span>
+        <button class="btn" style="padding:2px 6px;font-size:11px;" title="Next page (↓)" onclick="stepPage(1)">▶</button>
+        <span style="display:inline-flex;align-items:center;gap:3px;margin-left:4px;">
+          <input id="goPageInput" type="text" placeholder="Go p." title="စာအုပ်စာမျက်နှာ (သို့) PDF p. ရိုက်ထည့်ပြီး Enter နှိပ်ပါ (Shortcut: G)" style="width:54px;padding:2px 5px;border:1px solid #cbd5e1;border-radius:4px;font-size:11px;text-align:center;" onkeydown="if(event.key==='Enter'){event.preventDefault();goToBookPage();}">
+          <button type="button" class="btn" style="padding:2px 6px;font-size:11px;" onclick="goToBookPage()" title="စာမျက်နှာသို့ သွားရန်">Go</button>
+        </span>
+      </div>
       <div style="display:flex;align-items:center;gap:6px;font-size:12px;">
         <label style="cursor:pointer;margin-right:4px;"><input type="checkbox" id="chkBlocks" checked onchange="renderPdfOverlays()"/> Show blocks</label>
         <button class="btn zoom-btn-active" id="btnFitPage" style="padding:2px 7px;font-size:11px;" title="စာမျက်နှာတစ်ခုလုံး အပြည့်ကြည့်ရန်" onclick="setZoomMode('page')">Fit</button>
@@ -337,7 +357,7 @@
         <div class="bbox-layer" id="bboxLayer"></div>
       </div>
     </div>
-    <div class="shortcut-bar">↑↓ pages &nbsp;·&nbsp; Delete remove block &nbsp;·&nbsp; R read again &nbsp;·&nbsp; Ctrl+wheel zoom PDF</div>
+    <div class="shortcut-bar">↑↓ pages · G go page · V verify+next · N next issue · Enter/I spell pop · R read again · Ctrl+wheel zoom</div>
   </div>
 
   <!-- Column 3: Result Pane -->
@@ -372,6 +392,7 @@
       </div>
 
       <div style="display:flex;flex-direction:column;gap:6px;">
+        <button class="btn btn-primary" id="btnVerifyNext" style="justify-content:center;" onclick="verifyAndNextPage()">✓ Verify & Next (V)</button>
         <button class="btn" style="justify-content:center;" onclick="readPageAgain()">Read page again</button>
         <div style="font-size:11px;color:var(--muted);">Alternates image resolution if a page needs a cleaner retry.</div>
         <button class="btn" style="justify-content:center;" onclick="togglePageAsChapter(currentPageNum)">Mark / Unmark Page as Chapter Start (အခန်းအစ)</button>
@@ -571,11 +592,21 @@ async function deleteBook(id) {
 
 async function openBook(id) {
   currentBook = await api(`/api/books/${id}`);
-  currentPageNum = 1;
+  undoStack = [];
+  redoStack = [];
+  const totalP = (currentBook.pages || []).length || 1;
+  currentPageNum = Math.max(1, Math.min(totalP, currentBook.last_page || 1));
   selectedBlockIdx = null;
+  syncStartPageInputs();
   syncSpellSessionFromBook();
   showWorkspace(true);
   renderAll();
+  if (currentPageNum > 1) {
+    setTimeout(() => {
+      const card = document.querySelector(`.page-card[data-pnum="${currentPageNum}"]`);
+      if (card) card.scrollIntoView({ block: 'center' });
+    }, 60);
+  }
   startPolling();
 }
 
@@ -657,8 +688,8 @@ function renderHeader() {
 
 let _lastListKey = '';
 function _pageBadgeAndSub(p) {
-  const bClass = p.status === 'done' ? 'b-done' : p.status === 'reading' ? 'b-reading' : p.status === 'error' ? 'b-err' : 'b-wait';
-  const bLabel = p.status === 'done' ? 'Done' : p.status === 'reading' ? 'Reading…' : p.status === 'error' ? 'Error' : 'Not read';
+  const bClass = p.verified ? 'b-verified' : p.status === 'done' ? 'b-done' : p.status === 'reading' ? 'b-reading' : p.status === 'error' ? 'b-err' : 'b-wait';
+  const bLabel = p.verified ? '✓ Verified' : p.status === 'done' ? 'Done' : p.status === 'reading' ? 'Reading…' : p.status === 'error' ? 'Error' : 'Not read';
   const leftOut = (p.blocks || []).filter(b => b.excluded).length;
   const sub = p.edited ? 'Edited by you' : p.status === 'done' ? `${p.blocks.length} blocks${leftOut ? ` · ${leftOut} left out` : ''}` : p.status === 'reading' ? 'Reading now' : 'Not read yet';
   return { bClass, bLabel, sub };
@@ -682,6 +713,8 @@ function renderPageList() {
   if (cEl) cEl.textContent = contentsCnt;
   document.getElementById('cntCheck').textContent = pages.filter(p => p.needs_check || p.status === 'error').length;
   document.getElementById('cntEdited').textContent = pages.filter(p => p.edited).length;
+  const vEl = document.getElementById('cntVerified');
+  if (vEl) vEl.textContent = pages.filter(p => p.verified).length;
   if (pageFilter === 'contents') {
     const el = document.getElementById('pageList');
     const cKey = 'contents|' + headingEntries.map(h => h.page_num + ':' + h.block_idx + ':' + h.kind + ':' + h.text.slice(0,15)).join('|');
@@ -708,11 +741,13 @@ function renderPageList() {
   const filtered = pages.filter(p => {
     if (pageFilter === 'check') return p.needs_check || p.status === 'error';
     if (pageFilter === 'edited') return p.edited;
+    if (pageFilter === 'verified') return !!p.verified;
     return true;
   });
 
   const el = document.getElementById('pageList');
-  const listKey = `${currentBook.id}|${pageFilter}|${filtered.map(p => p.page_num).join(',')}`;
+  const anchor = getBookStartAnchor();
+  const listKey = `${currentBook.id}|${pageFilter}|${anchor.pdfPage}:${anchor.bookNum}|${filtered.map(p => p.page_num).join(',')}`;
   if (listKey !== _lastListKey) {
     _lastListKey = listKey;
     el.innerHTML = filtered.map(p => {
@@ -722,7 +757,7 @@ function renderPageList() {
         <div class="page-card ${active}" data-pnum="${p.page_num}" onclick="selectPage(${p.page_num})">
           <img class="thumb" src="/api/books/${currentBook.id}/thumb/${p.page_num}" loading="lazy"/>
           <div class="pinfo">
-            <div class="pinfo-top"><span class="pnum">Page ${p.page_num}</span><span style="display:flex;gap:4px;align-items:center;"><button type="button" class="c-act-btn ${(p.blocks||[]).some(b=>!b.excluded&&b.kind==='Chapter')?'ch-on':''}" title="Mark/Unmark Page as Chapter Start" onclick="event.stopPropagation();togglePageAsChapter(${p.page_num})">Ch</button><span class="badge ${bClass}">${bLabel}</span></span></div>
+            <div class="pinfo-top"><span class="pnum">Page ${p.page_num}${(() => { const bp = pdfPageToBookPage(p.page_num); return (bp !== null && (anchor.pdfPage > 1 || anchor.bookNum > 1)) ? ` <span style="font-weight:500;color:#2563eb;font-size:10.5px;">(Bk ${bp})</span>` : ''; })()}</span><span style="display:flex;gap:4px;align-items:center;"><button type="button" class="c-act-btn ${(p.blocks||[]).some(b=>!b.excluded&&b.kind==='Chapter')?'ch-on':''}" title="Mark/Unmark Page as Chapter Start" onclick="event.stopPropagation();togglePageAsChapter(${p.page_num})">Ch</button><span class="badge ${bClass}">${bLabel}</span></span></div>
             <div class="pstats">${esc(sub)}</div>
           </div>
         </div>
@@ -753,10 +788,25 @@ function renderPageList() {
   }
 }
 
+let _lastPageSaveTimer = null;
+function saveBookLastPage(num) {
+  if (!currentBook) return;
+  currentBook.last_page = num;
+  clearTimeout(_lastPageSaveTimer);
+  _lastPageSaveTimer = setTimeout(() => {
+    api(`/api/books/${currentBook.id}/last-page`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ page_num: num }),
+    }).catch(() => {});
+  }, 350);
+}
+
 function selectPage(num) {
   closeSpellPopover();
   currentPageNum = num;
   selectedBlockIdx = null;
+  saveBookLastPage(num);
   if (spellCheckActive && _bookSpellScanned) {
     _spellSuggestions = _bookSpellMap[currentPageNum] || [];
     _spellLastPage = currentPageNum;
@@ -769,10 +819,123 @@ function selectPage(num) {
   }
 }
 
+function parseFlexiblePageInt(raw) {
+  const mapped = String(raw || '').trim().replace(/[၀-၉]/g, ch => String(ch.charCodeAt(0) - 0x1040));
+  const m = mapped.match(/\d+/);
+  return m ? parseInt(m[0], 10) : NaN;
+}
+
+function getBookStartAnchor() {
+  if (!currentBook) return { pdfPage: 1, bookNum: 1 };
+  const sm = currentBook.page_num_start_mode || 'after_cover';
+  const bNum = Math.max(1, parseInt(currentBook.page_num_start_num || 1, 10));
+  if (sm === 'custom_page') {
+    return { pdfPage: Math.max(1, parseInt(currentBook.page_num_start_page || 1, 10)), bookNum: bNum };
+  }
+  if (sm === 'after_cover' && (currentBook.cover_page || 0) > 0) {
+    return { pdfPage: parseInt(currentBook.cover_page, 10) + 1, bookNum: bNum };
+  }
+  return { pdfPage: 1, bookNum: bNum };
+}
+
+function pdfPageToBookPage(pdfNum) {
+  const a = getBookStartAnchor();
+  if (pdfNum < a.pdfPage) return null;
+  return a.bookNum + (pdfNum - a.pdfPage);
+}
+
+function bookPageToPdfPage(bookNum) {
+  const a = getBookStartAnchor();
+  return a.pdfPage + (bookNum - a.bookNum);
+}
+
+function syncStartPageInputs() {
+  const a = getBookStartAnchor();
+  const pdfEl = document.getElementById('wsStartPdf');
+  const numEl = document.getElementById('wsStartNum');
+  if (pdfEl) pdfEl.value = String(a.pdfPage);
+  if (numEl) numEl.value = String(a.bookNum);
+}
+
+function useCurrentAsStartPdf() {
+  const pdfEl = document.getElementById('wsStartPdf');
+  if (pdfEl && currentPageNum) pdfEl.value = String(currentPageNum);
+}
+
+async function saveStartPageFromWorkspace() {
+  if (!currentBook) return;
+  const pdfP = parseFlexiblePageInt((document.getElementById('wsStartPdf') || {}).value);
+  const startN = parseFlexiblePageInt((document.getElementById('wsStartNum') || {}).value);
+  const totalP = (currentBook.pages || []).length || 1;
+  if (!pdfP || pdfP < 1 || pdfP > totalP) {
+    showToast(`PDF စာမျက်နှာ 1 မှ ${totalP} အတွင်း ထည့်ပါ`);
+    return;
+  }
+  const bookStart = (!startN || startN < 1) ? 1 : startN;
+  try {
+    const res = await api(`/api/books/${currentBook.id}/metadata`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        page_num_start_mode: 'custom_page',
+        page_num_start_page: pdfP,
+        page_num_start_num: bookStart,
+      }),
+    });
+    if (res && res.id) {
+      currentBook = res;
+      syncStartPageInputs();
+      _lastListKey = '';
+      renderPageList();
+      renderCurrentPage();
+      showToast(`✓ PDF p.${pdfP} မှ စ၍ စာအုပ်စာမျက်နှာ #${bookStart} ဟု သတ်မှတ်ပြီးပါပြီ`);
+    }
+  } catch (err) {
+    showToast('Error: ' + (err.message || err));
+  }
+}
+
+function goToBookPage() {
+  if (!currentBook) return;
+  const inp = document.getElementById('goPageInput');
+  const raw = (inp ? inp.value : '').trim();
+  if (!raw) return;
+  const targetNum = parseFlexiblePageInt(raw);
+  if (isNaN(targetNum) || targetNum < 1) {
+    showToast('စာမျက်နှာ နံပါတ် မှန်ကန်စွာ ထည့်ပါ');
+    return;
+  }
+  const totalP = (currentBook.pages || []).length || 1;
+  let pdfTarget = bookPageToPdfPage(targetNum);
+  const a = getBookStartAnchor();
+  if (pdfTarget < 1 || pdfTarget > totalP) {
+    if (targetNum >= 1 && targetNum <= totalP && (a.pdfPage > 1 || a.bookNum > 1)) {
+      pdfTarget = targetNum;
+      showToast(`Book p.${targetNum} မရှိ၍ PDF p.${pdfTarget} သို့ သွားလိုက်ပါသည်`);
+    } else {
+      showToast(`စာမျက်နှာ ${targetNum} သည် စာအုပ်အတွင်း မရှိပါ (1–${totalP})`);
+      return;
+    }
+  }
+  selectPage(pdfTarget);
+  setTimeout(() => {
+    const card = document.querySelector(`.page-card[data-pnum="${pdfTarget}"]`);
+    if (card) card.scrollIntoView({ block: 'center' });
+  }, 40);
+  if (inp) inp.blur();
+}
+
 function renderCurrentPage() {
   const page = getPage();
   if (!page) return;
-  document.getElementById('pdfTitle').textContent = `PDF · page ${page.page_num}`;
+  const bPage = pdfPageToBookPage(page.page_num);
+  const a = getBookStartAnchor();
+  const titleEl = document.getElementById('pdfTitle');
+  if (titleEl) {
+    titleEl.textContent = (bPage !== null && (a.pdfPage > 1 || a.bookNum > 1))
+      ? `PDF p.${page.page_num} · Book p.${bPage}`
+      : `PDF · page ${page.page_num}`;
+  }
   const img = document.getElementById('pdfImg');
   const src = `/api/books/${currentBook.id}/image/${page.page_num}`;
   if (!img.src.endsWith(src)) {
@@ -896,9 +1059,11 @@ function renderResult() {
       const issuePages = getIssuePages();
       const totalIssues = issuePages.reduce((acc, p) => acc + ((_bookSpellMap[p] || []).length), 0);
       const fixedTxt = _spellFixedCount ? ` · ပြင်ပြီး <b>${_spellFixedCount}</b>` : '';
+      const totalBookP = (currentBook && currentBook.pages) ? currentBook.pages.length : 0;
+      const checkedTxt = totalBookP ? ` · စစ်ပြီး <b>${_bookSpellCheckedPages}/${totalBookP}</b>` : '';
       wholeInfo = issuePages.length
-        ? `<span style="color:#475569;">(တစ်အုပ်လုံး: စာမျက်နှာ <b>${issuePages.length}</b> ခု · <b>${totalIssues}</b> ခု ကျန်${fixedTxt})</span>`
-        : `<span style="color:#15803d;font-weight:600;">(တစ်အုပ်လုံး စစ်ပြီး ✓${fixedTxt})</span>`;
+        ? `<span style="color:#475569;">(စာမျက်နှာ <b>${issuePages.length}</b> ခု · <b>${totalIssues}</b> ခု ကျန်${checkedTxt}${fixedTxt})</span>`
+        : `<span style="color:#15803d;font-weight:600;">(စစ်ပြီး ${_bookSpellCheckedPages}/${totalBookP} ✓${fixedTxt})</span>`;
       navBtns = `<button class="btn" style="padding:3px 7px;font-size:11px;" onclick="jumpIssuePage(-1)" title="အမှားရှိသော ရှေ့စာမျက်နှာ">◀ Prev Issue</button><button class="btn btn-primary" style="padding:3px 7px;font-size:11px;" onclick="jumpIssuePage(1)" title="အမှားရှိသော နောက်စာမျက်နှာ">Next Issue ▶</button>`;
     }
     const msg = _spellLoading
@@ -1337,8 +1502,37 @@ async function setPageMode(mode) {
 
 async function readPageAgain() {
   const page = getPage();
+  if (!page) return;
+  if (page.edited && !confirm(`Page ${page.page_num} တွင် ကိုယ်တိုင်ပြင်ဆင်ထားသော စာသားများ ရှိပါသည်။ OCR ပြန်ဖတ်ပါက ပြင်ထားသည်များ ပျက်သွားပါမည်။ ဆက်လုပ်မည်လား?`)) {
+    return;
+  }
   currentBook = await api(`/api/books/${currentBook.id}/pages/${page.page_num}/read_again`, { method: 'POST' });
   renderAll();
+}
+
+async function verifyAndNextPage() {
+  if (!currentBook) return;
+  const page = getPage();
+  if (!page) return;
+  try {
+    await api(`/api/books/${currentBook.id}/pages/${page.page_num}/update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ verified: true }),
+    });
+    page.verified = true;
+    page.needs_check = false;
+    _lastListKey = '';
+    if (currentPageNum < (currentBook.pages || []).length) {
+      selectPage(currentPageNum + 1);
+      showToast(`✓ Page ${page.page_num} Verified → Page ${currentPageNum}`);
+    } else {
+      renderAll();
+      showToast(`✓ Page ${page.page_num} Verified (Last Page)`);
+    }
+  } catch (err) {
+    showToast('Verify Error: ' + (err.message || err));
+  }
 }
 
 async function undoPageEdits() {
@@ -1421,8 +1615,29 @@ dz.ondragover = e => { e.preventDefault(); };
 dz.ondrop = e => { e.preventDefault(); if (e.dataTransfer.files[0]) uploadFile(e.dataTransfer.files[0]); };
 
 // Keyboard shortcuts matching pdflah
+function jumpNextSpellMark() {
+  if (!currentBook) return;
+  if (!spellCheckActive) { startInlineSpellCheck(); return; }
+  if (_spellSuggestions.length) {
+    const nextIdx = (_activePopoverIdx !== null && _activePopoverIdx + 1 < _spellSuggestions.length) ? (_activePopoverIdx + 1) : 0;
+    focusSpellMark(nextIdx);
+    return;
+  }
+  if (_bookSpellScanned) {
+    jumpIssuePage(1);
+    setTimeout(() => { if (_spellSuggestions.length) focusSpellMark(0); }, 120);
+  } else {
+    showToast('✓ ဤစာမျက်နှာတွင် စာလုံးပေါင်း အမှားမရှိပါ');
+  }
+}
+
 document.addEventListener('keydown', e => {
-  if (!currentBook || ['TEXTAREA', 'INPUT', 'SELECT'].includes(document.activeElement.tagName)) return;
+  if (!currentBook || _isAnyModalOpen() || ['TEXTAREA', 'INPUT', 'SELECT'].includes(document.activeElement.tagName)) return;
+  if (_activePopoverIdx !== null) {
+    if (e.key === 'Enter') { e.preventDefault(); acceptSpellSuggestion(_activePopoverIdx); return; }
+    if ((e.key === 'i' || e.key === 'I') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); ignoreSpellSuggestion(_activePopoverIdx); return; }
+    if (e.key === 'Escape') { e.preventDefault(); closeSpellPopover(); return; }
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redoAction() : undoAction(); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redoAction(); }
   else if (e.altKey && e.key === 'ArrowUp' && selectedBlockIdx !== null) { e.preventDefault(); moveSelectedBlock(-1); }
@@ -1430,7 +1645,10 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'ArrowDown' && !e.altKey && currentPageNum < currentBook.pages.length) { e.preventDefault(); selectPage(currentPageNum + 1); }
   else if (e.key === 'ArrowUp' && !e.altKey && currentPageNum > 1) { e.preventDefault(); selectPage(currentPageNum - 1); }
   else if (e.key === 'Delete' && selectedBlockIdx !== null) { e.preventDefault(); toggleSelectedBlockExcluded(); }
-  else if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey) { e.preventDefault(); readPageAgain(); }
+  else if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); readPageAgain(); }
+  else if ((e.key === 'v' || e.key === 'V') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); verifyAndNextPage(); }
+  else if ((e.key === 'n' || e.key === 'N') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); jumpNextSpellMark(); }
+  else if ((e.key === 'g' || e.key === 'G') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); const gp = document.getElementById('goPageInput'); if (gp) { gp.focus(); gp.select(); } }
 });
 document.getElementById('pdfScroll').addEventListener('wheel', e => {
   if (e.ctrlKey) { e.preventDefault(); stepZoom(e.deltaY < 0 ? 1 : -1); }
@@ -1842,6 +2060,7 @@ let _bookSpellScanned = false;
 let _bookSpellMap = {};
 let _spellFixedCount = 0;
 let _spellLastPage = 1;
+let _bookSpellCheckedPages = 0;
 
 function updateSpellBtnBadge() {
   const btn = document.getElementById('btnInlineSpell');
@@ -1859,6 +2078,7 @@ function syncSpellSessionFromBook() {
   _bookSpellScanned = false;
   _spellFixedCount = 0;
   _spellLastPage = 1;
+  _bookSpellCheckedPages = 0;
   _spellSuggestions = [];
   spellCheckActive = false;
   const btn = document.getElementById('btnInlineSpell');
@@ -1869,6 +2089,7 @@ function syncSpellSessionFromBook() {
     _spellEngine = sess.engine || 'symspell_only';
     _spellFixedCount = sess.fixed_count || 0;
     _spellLastPage = sess.last_page || 1;
+    _bookSpellCheckedPages = (sess.checked_pages || []).length;
     for (const s of (sess.suggestions || [])) {
       const pn = s.page_num;
       if (!_bookSpellMap[pn]) _bookSpellMap[pn] = [];
@@ -1927,6 +2148,7 @@ async function runWholeBookSpellCheck(skipChecked = false) {
       _bookSpellMap[pn].push(s);
     }
     _bookSpellScanned = true;
+    _bookSpellCheckedPages = res.checked_count != null ? res.checked_count : ((res.checked_pages || []).length || _bookSpellCheckedPages);
     const issuePages = getIssuePages();
     if (!issuePages.length) {
       _spellSuggestions = [];
@@ -2125,14 +2347,21 @@ async function _applySingleSpellItem(idx, replacement) {
         items: [{ page_num: s.page_num, block_idx: s.block_idx, original: s.original, suggested: replacement }],
       }),
     });
-    currentBook = await api(`/api/books/${currentBook.id}`);
+    const curPage = getPage();
+    if (curPage && curPage.blocks && curPage.blocks[s.block_idx]) {
+      const blk = curPage.blocks[s.block_idx];
+      if (blk.text) blk.text = blk.text.split(s.original).join(replacement);
+      if (blk.html) blk.html = blk.html.split(s.original).join(replacement);
+      curPage.edited = true;
+    }
     _spellSuggestions.splice(idx, 1);
     _spellFixedCount += 1;
     if (_bookSpellScanned) _bookSpellMap[currentPageNum] = _spellSuggestions;
     updateSpellBtnBadge();
     closeSpellPopover();
-    _lastListKey = '';
-    renderAll();
+    renderHeader();
+    renderPageList();
+    renderCurrentPage();
     showToast(`✓ "${s.original}" → "${replacement}" ပြင်ပြီးပါပြီ`);
   } catch (err) {
     showToast('Error: ' + (err.message || err));
@@ -2313,7 +2542,7 @@ document.addEventListener('keydown', (e) => {
     const ws = document.getElementById('workspaceView');
     if (ws && ws.style.display !== 'none') { e.preventDefault(); togglePane('left'); }
   }
-  if (e.key === 'i' || e.key === 'I') {
+  if ((e.key === 'i' || e.key === 'I') && _activePopoverIdx === null) {
     const ws = document.getElementById('workspaceView');
     if (ws && ws.style.display !== 'none') { e.preventDefault(); togglePane('right'); }
   }
@@ -2465,6 +2694,7 @@ async function runAiSpellCheck(wholeBook, skipChecked = false) {
         _bookSpellMap[pn].push(s);
       }
       _bookSpellScanned = true;
+      _bookSpellCheckedPages = res.checked_count != null ? res.checked_count : ((res.checked_pages || []).length || _bookSpellCheckedPages);
       const issuePages = getIssuePages();
       if (!issuePages.length) {
         _spellSuggestions = [];
@@ -2706,6 +2936,10 @@ async function saveExportMeta() {
   }).then(r => r.json());
   if (res && res.id) {
     currentBook = res;
+    if (typeof syncStartPageInputs === 'function') syncStartPageInputs();
+    _lastListKey = '';
+    if (typeof renderPageList === 'function') renderPageList();
+    if (typeof renderCurrentPage === 'function') renderCurrentPage();
     if (typeof renderBookHeader === 'function') renderBookHeader();
     const tEl = document.getElementById('hdrTitle');
     if (tEl) tEl.textContent = currentBook.title;
