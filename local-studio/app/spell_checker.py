@@ -46,14 +46,7 @@ _OCR_CONFUSION_PAIRS = [
     ("\u1030", "\u102F"),
     ("\u1037", "\u1038"),  # ့ <-> း
     ("\u1038", "\u1037"),
-    ("တ", "ထ"),
-    ("ထ", "တ"),
-    ("ပ", "ဗ"),
-    ("ဗ", "ပ"),
-    ("စ", "ဓ"),
-    ("ဓ", "စ"),
-    ("က", "ဂ"),
-    ("ဂ", "က"),
+
 ]
 
 # Obvious duplicated Myanmar vowel/tone marks from OCR
@@ -120,7 +113,14 @@ def _load_word_dictionary() -> Set[str]:
             return words
     try:
         all_w = myanmar_words.get("all")
-        if isinstance(all_w, (list, set, tuple)):
+        if isinstance(all_w, dict):
+            for v in all_w.values():
+                if isinstance(v, (list, set, tuple)):
+                    for w in v:
+                        ws = str(w).strip()
+                        if ws:
+                            words.add(ws)
+        elif isinstance(all_w, (list, set, tuple)):
             for w in all_w:
                 ws = str(w).strip()
                 if ws:
@@ -268,18 +268,17 @@ def _check_text_enhanced(
             if len(syl) < 2:
                 continue
             exact = _SYMSPELL.lookup(syl, Verbosity.TOP, max_edit_distance=0)
-            if exact and exact[0].count >= 15:
+            if exact:
                 continue
             ocr_cand = _best_ocr_confusion_syllable(syl)
             if ocr_cand:
                 fixed_sylls[si] = ocr_cand
                 changed = True
                 continue
-            if not exact:
-                sug = _SYMSPELL.lookup(syl, Verbosity.TOP, max_edit_distance=1)
-                if sug and sug[0].term != syl and sug[0].count >= 250:
-                    fixed_sylls[si] = sug[0].term
-                    changed = True
+            sug = _SYMSPELL.lookup(syl, Verbosity.TOP, max_edit_distance=1)
+            if sug and sug[0].term != syl and sug[0].count >= 300:
+                fixed_sylls[si] = sug[0].term
+                changed = True
 
         candidate = "".join(fixed_sylls) if changed else None
         if candidate and candidate != tok:
