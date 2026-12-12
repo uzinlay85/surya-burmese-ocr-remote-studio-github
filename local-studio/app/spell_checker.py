@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 import sys
@@ -16,15 +15,31 @@ _SYMSPELL = None
 _ENGINE_MODE = "uninitialized"  # "kenlm+symspell" | "symspell_only"
 _MODEL_DIR: Optional[Path] = None
 
-# Detect Pali stacked consonants (\u1039) or classic Pali endings so user can review carefully
+# Detect Pali stacked consonants (\u1039), Pali retroflex/special letters, or classic Pali endings
 _PALI_STACK_RE = re.compile(r"[\u1000-\u1021]\u1039[\u1000-\u1021]")
-_PALI_ENDING_RE = re.compile(r"(သ္မိံ|ဿ|န္တိ|တော|ဧတံ|ဟောတိ|နာမ)$")
+_PALI_CHARS_RE = re.compile(r"[ဋဌဍဎဏ]")
+_PALI_ENDING_RE = re.compile(r"(သ္မိံ|ဿ|န္တိ|တော|ဧတံ|ဟောတိ|နာမ|နမော|ဗုဒ္ဓ|ဓမ္မ|သံဃ)$")
+
+# Standard Myanmar syllable regex (handles medials, vowels, stacked consonants, and asat/killer)
+_MY_SYLLABLE_RE = re.compile(
+    r"(?:[\u1000-\u1021\u1023-\u1027\u1029-\u102A\u103F\u104E]"
+    r"(?:\u1039[\u1000-\u1021])?"
+    r"[\u103B-\u103E]*"
+    r"[\u102B-\u1038]*"
+    r"(?:[\u1000-\u1021]\u103A[\u1037\u1038]?)*)"
+)
+
+
+def _split_myanmar_syllables(word: str) -> List[str]:
+    return [m.group(0) for m in _MY_SYLLABLE_RE.finditer(word) if m.group(0)]
 
 
 def _is_likely_pali(word: str) -> bool:
     if not word:
         return False
     if _PALI_STACK_RE.search(word):
+        return True
+    if _PALI_CHARS_RE.search(word):
         return True
     if _PALI_ENDING_RE.search(word):
         return True
@@ -93,28 +108,43 @@ def init_spell_checker(cache_root: Path) -> str:
 
 
 def _check_text_symspell_only(text: str) -> List[Tuple[str, str]]:
-    """Lightweight syllable-level spell suggestions when KenLM C++ extension is unavailable."""
+    """Syllable-aware SymSpell check when KenLM C++ extension is unavailable.
+
+    Splits Myanmar tokens into syllables first so valid multi-syllable words
+    (e.g. 'အလွန်', 'နမော', 'ကရ') are never falsely flagged against syllable_freq.txt.
+    """
     from symspellpy import Verbosity
 
     if not _SYMSPELL or not text.strip():
         return []
     changes: List[Tuple[str, str]] = []
-    # Split on whitespace / Myanmar punctuation
-    tokens = re.findall(r"[\u1000-\u109F]+", text)
+    tokens = re.findall(r"[\u1000-\u103F\u104C-\u109F]+", text)
     seen = set()
     for tok in tokens:
-        if len(tok) < 2 or len(tok) > 12 or tok in seen:
+        if len(tok) < 2 or tok in seen:
             continue
         if _is_likely_pali(tok):
             continue
-        # Only flag if exact token is not in dictionary at edit_distance=0
-        exact = _SYMSPELL.lookup(tok, Verbosity.TOP, max_edit_distance=0)
-        if exact:
+        sylls = _split_myanmar_syllables(tok)
+        if not sylls:
             continue
-        sug = _SYMSPELL.lookup(tok, Verbosity.TOP, max_edit_distance=1)
-        if sug and sug[0].term != tok and sug[0].count >= 50:
-            seen.add(tok)
-            changes.append((tok, sug[0].term))
+        fixed_sylls = list(sylls)
+        changed = False
+        for si, syl in enumerate(sylls):
+            if len(syl) < 2:
+                continue
+            exact = _SYMSPELL.lookup(syl, Verbosity.TOP, max_edit_distance=0)
+            if exact:
+                continue
+            sug = _SYMSPELL.lookup(syl, Verbosity.TOP, max_edit_distance=1)
+            if sug and sug[0].term != syl and sug[0].count >= 200:
+                fixed_sylls[si] = sug[0].term
+                changed = True
+        if changed:
+            candidate = "".join(fixed_sylls)
+            if candidate != tok:
+                seen.add(tok)
+                changes.append((tok, candidate))
     return changes
 
 

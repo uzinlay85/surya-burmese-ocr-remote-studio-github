@@ -213,6 +213,14 @@
   .c-act-btn:hover { background: #e5e7eb; }
   .c-act-btn.ch-on { background: #dbeafe; border-color: #3b82f6; color: #1d4ed8; }
   .c-act-btn.sec-on { background: #f3e8ff; border-color: #a855f7; color: #6b21a8; }
+
+.sc-mark { border-bottom: 2px wavy #dc2626; background: #fef2f2; cursor: pointer; border-radius: 2px; padding: 0 1px; }
+.sc-mark:hover { background: #fee2e2; }
+.sc-mark.sc-pali { border-bottom-color: #d97706; background: #fffbeb; }
+.sc-mark.sc-pali:hover { background: #fef3c7; }
+.sc-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:7px 10px; margin-bottom:10px; font-size:12px; }
+.sc-popover { position:fixed; z-index:80; background:#fff; border:1px solid #cbd5e1; border-radius:10px; box-shadow:0 10px 28px rgba(0,0,0,.18); padding:10px 12px; width:270px; font-size:12.5px; }
+
 </style>
 </head>
 <body>
@@ -308,6 +316,7 @@
         <button class="seg-tab active" data-tab="read" onclick="setResultTab('read')">Read</button>
         <button class="seg-tab" data-tab="edit" onclick="setResultTab('edit')">Edit text</button>
         <button class="seg-tab" data-tab="html" onclick="setResultTab('html')">HTML</button>
+        <button class="seg-tab" id="btnInlineSpell" onclick="toggleInlineSpellCheck()" title="စာမျက်နှာထဲတွင် စာလုံးပေါင်း တိုက်ရိုက်စစ်ဆေးရန်">Spell Check</button>
       </div>
     </div>
     <div class="result-body" id="resultBody"></div>
@@ -384,7 +393,7 @@
           <button class="btn" style="justify-content:center;font-size:12px;" onclick="runCleanFalseHeadings()">Clean False Headings</button>
           <button class="btn" style="justify-content:center;font-size:12px;" onclick="openFindReplaceModal()">Global Find &amp; Replace…</button>
           <button class="btn" style="justify-content:center;font-size:12px;" onclick="runMyanmarNormalize()">Normalize Myanmar Unicode</button>
-          <button class="btn" style="justify-content:center;font-size:12px;" onclick="openSpellCheckModal()">Burmese Spell Check (Review)…</button>
+          <button class="btn" style="justify-content:center;font-size:12px;" onclick="startInlineSpellCheck()">Burmese Spell Check (Review)…</button>
         </div>
         <div id="smartToolStatus" style="font-size:11px;color:var(--muted);margin-top:6px;"></div>
       </div>
@@ -591,6 +600,7 @@ function renderAll() {
   renderHeader();
   renderPageList();
   renderCurrentPage();
+  if (spellCheckActive) runInlineSpellCheck();
 }
 
 function renderHeader() {
@@ -708,6 +718,7 @@ function renderPageList() {
 }
 
 function selectPage(num) {
+  closeSpellPopover();
   currentPageNum = num;
   selectedBlockIdx = null;
   renderPageList();
@@ -831,6 +842,15 @@ function renderResult() {
     return;
   }
   const prevScroll = body.scrollTop;
+  let scBarHtml = '';
+  if (spellCheckActive && resultTab === 'read') {
+    const cnt = _spellSuggestions.length;
+    const engBadge = _spellEngine ? `<span style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:999px;padding:1px 7px;font-size:10.5px;font-weight:600;">${esc(_spellEngine === 'kenlm+symspell' ? 'KenLM+SymSpell' : 'SymSpell')}</span>` : '';
+    const msg = _spellLoading
+      ? 'စာလုံးပေါင်း စစ်ဆေးနေပါသည်…'
+      : (cnt ? `<b>${cnt}</b> ခု တွေ့ရှိ — မျဉ်းတားထားသော စာလုံးကို နှိပ်၍ စစ်ဆေးပါ` : '<span style="color:#15803d;font-weight:600;">✓ ဤစာမျက်နှာတွင် စာလုံးပေါင်း အမှားမတွေ့ပါ</span>');
+    scBarHtml = `<div class="sc-bar"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${engBadge}<span>${msg}</span></div><div style="display:flex;gap:5px;"><button class="btn" style="padding:3px 8px;font-size:11px;" onclick="runInlineSpellCheck()">Re-scan</button><button class="btn" style="padding:3px 8px;font-size:11px;" onclick="stopInlineSpellCheck()">Exit</button></div></div>`;
+  }
   if (resultTab === 'edit') {
     body.innerHTML = (page.blocks || []).map((b, i) => `
       <div style="margin-bottom:10px;">
@@ -847,7 +867,7 @@ function renderResult() {
     body.scrollTop = prevScroll;
     return;
   }
-  body.innerHTML = (page.blocks || []).map((b, i) => {
+  body.innerHTML = scBarHtml + ((page.blocks || []).map((b, i) => {
     const cls = ['res-block'];
     if (selectedBlockIdx === i) cls.push('selected');
     if (b.excluded) cls.push('excluded');
@@ -860,14 +880,18 @@ function renderResult() {
     else if (b.kind === 'Section') { extraCls = 'res-heading'; extraStyle += 'font-size:13.5px;font-weight:700;color:#334155;'; }
     else if (b.kind === 'Bold text') { extraStyle += 'font-weight:700;'; }
     else if (b.kind === 'Italic text') { extraStyle += 'font-style:italic;'; }
+    let renderedTextHtml = esc(b.text).replace(/\n/g, '<br/>');
+    if (spellCheckActive && !b.excluded && !hasTable) {
+      renderedTextHtml = renderTextWithSpellMarks(b.text, i);
+    }
     const content = hasTable
       ? b.html
-      : `<div class="${extraCls}" style="${extraStyle}">${esc(b.text).replace(/\n/g, '<br/>')}</div>`;
+      : `<div class="${extraCls}" style="${extraStyle}">${renderedTextHtml}</div>`;
     return `<div class="${cls.join(' ')}" onclick="selectBlock(${i})">
       <div class="res-num">${b.index}</div>
       <div class="res-content">${content}</div>
     </div>`;
-  }).join('') || '<div style="color:var(--muted);">Waiting for OCR…</div>';
+  }).join('') || '<div style="color:var(--muted);">Waiting for OCR…</div>');
   body.scrollTop = prevScroll;
 }
 
@@ -1696,6 +1720,171 @@ async function applySpellCheckChanges() {
   }
 }
 
+
+let spellCheckActive = false;
+let _spellLoading = false;
+let _spellEngine = '';
+let _activePopoverIdx = null;
+
+function renderTextWithSpellMarks(text, blockIdx) {
+  const items = _spellSuggestions
+    .map((s, idx) => ({ ...s, idx }))
+    .filter(s => s.block_idx === blockIdx && s.page_num === currentPageNum);
+  if (!items.length) return esc(text).replace(/\n/g, '<br/>');
+  let out = '';
+  let pos = 0;
+  // Find non-overlapping occurrences in order
+  const spans = [];
+  for (const it of items) {
+    const found = text.indexOf(it.original);
+    if (found >= 0) {
+      spans.push({ start: found, end: found + it.original.length, it });
+    }
+  }
+  spans.sort((a, b) => a.start - b.start);
+  for (const sp of spans) {
+    if (sp.start < pos) continue;
+    out += esc(text.slice(pos, sp.start)).replace(/\n/g, '<br/>');
+    const cls = sp.it.is_pali ? 'sc-mark sc-pali' : 'sc-mark';
+    out += `<span class="${cls}" onclick="event.stopPropagation(); openSpellPopover(event, ${sp.it.idx})">${esc(text.slice(sp.start, sp.end))}</span>`;
+    pos = sp.end;
+  }
+  out += esc(text.slice(pos)).replace(/\n/g, '<br/>');
+  return out;
+}
+
+async function startInlineSpellCheck() {
+  spellCheckActive = true;
+  const btn = document.getElementById('btnInlineSpell');
+  if (btn) btn.classList.add('active');
+  if (resultTab !== 'read') {
+    await setResultTab('read');
+  }
+  await runInlineSpellCheck();
+}
+
+function stopInlineSpellCheck() {
+  spellCheckActive = false;
+  _spellSuggestions = [];
+  closeSpellPopover();
+  const btn = document.getElementById('btnInlineSpell');
+  if (btn) btn.classList.remove('active');
+  renderResult();
+}
+
+function toggleInlineSpellCheck() {
+  if (spellCheckActive) stopInlineSpellCheck();
+  else startInlineSpellCheck();
+}
+
+async function runInlineSpellCheck() {
+  if (!currentBook) return;
+  closeSpellPopover();
+  _spellLoading = true;
+  _spellSuggestions = [];
+  renderResult();
+  try {
+    const res = await api(`/api/books/${currentBook.id}/spellcheck`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ page_num: currentPageNum }),
+    });
+    if (res.error) {
+      showToast('Spell Check Error: ' + res.error);
+      _spellSuggestions = [];
+    } else {
+      _spellEngine = res.engine || 'symspell_only';
+      _spellSuggestions = res.suggestions || [];
+    }
+  } catch (err) {
+    showToast('Spell Check Error: ' + (err.message || err));
+  } finally {
+    _spellLoading = false;
+    renderResult();
+  }
+}
+
+function openSpellPopover(ev, idx) {
+  const s = _spellSuggestions[idx];
+  if (!s) return;
+  _activePopoverIdx = idx;
+  const pop = document.getElementById('spellPopover');
+  if (!pop) return;
+  const paliBadge = s.is_pali ? '<span style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;border-radius:4px;padding:1px 5px;font-size:10px;font-weight:600;">[Pāḷi?]</span>' : '';
+  pop.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+      <span style="font-weight:600;color:#b91c1c;">${esc(s.original)} ${paliBadge}</span>
+      <button type="button" style="border:none;background:none;cursor:pointer;font-size:14px;color:#64748b;" onclick="closeSpellPopover()">✕</button>
+    </div>
+    <button type="button" class="btn btn-primary" style="width:100%;justify-content:center;font-size:12px;margin-bottom:6px;" onclick="acceptSpellSuggestion(${idx})">ပြင်ရန် → ${esc(s.suggested)}</button>
+    <div style="display:flex;gap:4px;margin-bottom:6px;">
+      <input id="scCustomInput" type="text" value="${esc(s.original)}" style="flex:1;padding:4px 6px;border:1px solid #cbd5e1;border-radius:5px;font-size:12px;" onkeydown="if(event.key==='Enter') applyCustomSpell(${idx})">
+      <button type="button" class="btn" style="padding:4px 8px;font-size:11.5px;" onclick="applyCustomSpell(${idx})">Apply</button>
+    </div>
+    <div style="display:flex;justify-content:flex-end;">
+      <button type="button" class="btn" style="padding:3px 8px;font-size:11px;color:#475569;" onclick="ignoreSpellSuggestion(${idx})">Ignore (မှန်သည်)</button>
+    </div>
+  `;
+  pop.style.display = 'block';
+  const rect = ev.target.getBoundingClientRect();
+  const left = Math.min(window.innerWidth - 285, Math.max(12, rect.left));
+  const top = Math.min(window.innerHeight - 170, rect.bottom + 6);
+  pop.style.left = left + 'px';
+  pop.style.top = top + 'px';
+}
+
+function closeSpellPopover() {
+  const pop = document.getElementById('spellPopover');
+  if (pop) pop.style.display = 'none';
+  _activePopoverIdx = null;
+}
+
+async function _applySingleSpellItem(idx, replacement) {
+  const s = _spellSuggestions[idx];
+  if (!s || !currentBook || !replacement || replacement === s.original) return;
+  pushUndoSnapshot();
+  try {
+    await api(`/api/books/${currentBook.id}/spellcheck/apply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: [{ page_num: s.page_num, block_idx: s.block_idx, original: s.original, suggested: replacement }],
+      }),
+    });
+    currentBook = await api(`/api/books/${currentBook.id}`);
+    _spellSuggestions.splice(idx, 1);
+    closeSpellPopover();
+    _lastListKey = '';
+    renderAll();
+    showToast(`✓ "${s.original}" → "${replacement}" ပြင်ပြီးပါပြီ`);
+  } catch (err) {
+    showToast('Error: ' + (err.message || err));
+  }
+}
+
+function acceptSpellSuggestion(idx) {
+  const s = _spellSuggestions[idx];
+  if (s) _applySingleSpellItem(idx, s.suggested);
+}
+
+function applyCustomSpell(idx) {
+  const inp = document.getElementById('scCustomInput');
+  if (inp) _applySingleSpellItem(idx, inp.value.trim());
+}
+
+function ignoreSpellSuggestion(idx) {
+  _spellSuggestions.splice(idx, 1);
+  closeSpellPopover();
+  renderResult();
+}
+
+document.addEventListener('click', (e) => {
+  const pop = document.getElementById('spellPopover');
+  if (pop && pop.style.display === 'block' && !pop.contains(e.target) && !e.target.classList.contains('sc-mark')) {
+    closeSpellPopover();
+  }
+});
+
 </script>
 
 <script>
@@ -2046,6 +2235,7 @@ async function applySelectedRunningHeads() {
   </div>
 </div>
 
+<div id="spellPopover" class="sc-popover" style="display:none;"></div>
 <div class="toast-bar" id="toastBar"></div>
 </body>
 </html>
