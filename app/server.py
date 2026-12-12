@@ -126,6 +126,10 @@ def make_handler(manager: BookManager):
                 self._send_json(manager.get_gemini_config_public())
                 return
 
+            if path == "/api/spellcheck/local-config":
+                self._send_json(manager.get_local_spell_config())
+                return
+
             if path == "/api/books":
                 self._send_json({"books": manager.list_books()})
                 return
@@ -249,6 +253,12 @@ def make_handler(manager: BookManager):
             if path == "/api/gemini/config":
                 body = self._read_json_body()
                 res = manager.set_gemini_config(body.get("api_key", ""), body.get("model", "gemini-3.5-flash-lite"), clear=bool(body.get("clear")))
+                self._send_json(res)
+                return
+
+            if path == "/api/spellcheck/local-config":
+                body = self._read_json_body()
+                res = manager.set_local_spell_config(body.get("engines") or {})
                 self._send_json(res)
                 return
 
@@ -399,7 +409,7 @@ def make_handler(manager: BookManager):
                     if pnum is not None:
                         pnum = int(pnum)
                     try:
-                        res = manager.spellcheck_book(book_id, page_num=pnum, skip_checked=bool(body.get("skip_checked")))
+                        res = manager.spellcheck_book(book_id, page_num=pnum, skip_checked=bool(body.get("skip_checked")), engines=body.get("engines"))
                     except Exception as exc:
                         self._send_json({"error": str(exc)}, status=500)
                         return

@@ -16,7 +16,7 @@ import uuid
 from PIL import Image
 
 from .surya_client import OCRBlock, ocr_image_via_llama
-from .spell_checker import add_to_global_dictionary, gemini_check_pages, list_gemini_models, load_gemini_config, save_gemini_config, scan_book_spelling
+from .spell_checker import add_to_global_dictionary, gemini_check_pages, init_spell_checker, list_gemini_models, load_gemini_config, load_local_spell_config, save_gemini_config, save_local_spell_config, scan_book_spelling
 from .myanmar_tools import (
     check_page_quality,
     detect_running_heads,
@@ -763,14 +763,28 @@ class BookManager:
             self._save(book_id)
             return out
 
-    def spellcheck_book(self, book_id: str, page_num: Optional[int] = None, skip_checked: bool = False) -> Optional[dict]:
+    def get_local_spell_config(self) -> dict:
+        cfg = load_local_spell_config(self.root_dir)
+        kenlm_ok = False
+        try:
+            mode = init_spell_checker(self.root_dir)
+            kenlm_ok = mode.startswith("kenlm+symspell")
+        except Exception:
+            pass
+        return {"engines": cfg, "kenlm_available": kenlm_ok}
+
+    def set_local_spell_config(self, engines: dict) -> dict:
+        cfg = save_local_spell_config(self.root_dir, engines)
+        return self.get_local_spell_config()
+
+    def spellcheck_book(self, book_id: str, page_num: Optional[int] = None, skip_checked: bool = False, engines: Optional[dict] = None) -> Optional[dict]:
         with self._lock:
             book = self._books.get(book_id)
             if not book:
                 return None
             book_copy = copy.deepcopy(book)
             skip_pages = self._build_skip_pages(book) if (page_num is None and skip_checked) else None
-        res = scan_book_spelling(book_copy, self.root_dir, page_num=page_num, skip_pages=skip_pages)
+        res = scan_book_spelling(book_copy, self.root_dir, page_num=page_num, skip_pages=skip_pages, engines=engines)
         if page_num is None:
             return self._save_book_spell_session(book_id, res, skip_checked=skip_checked)
         return res

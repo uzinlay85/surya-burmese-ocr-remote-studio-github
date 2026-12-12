@@ -632,7 +632,7 @@ function showWorkspace(yes) {
 
 let _pollBusy = false;
 function _isAnyModalOpen() {
-  return ['exportModal', 'runningHeadsModal', 'modelsModal', 'findReplaceModal', 'spellCheckModal', 'geminiModal', 'aboutModal'].some(id => {
+  return ['exportModal', 'runningHeadsModal', 'modelsModal', 'findReplaceModal', 'spellCheckModal', 'geminiModal', 'aboutModal', 'localSpellModal'].some(id => {
     const el = document.getElementById(id);
     return el && el.style.display === 'flex';
   });
@@ -1083,6 +1083,7 @@ function renderResult() {
           <button type="button" class="seg-tab ${_spellMode === 'local' ? 'active' : ''}" style="padding:2px 8px;font-size:11px;" onclick="setSpellMode('local')">Local</button>
           <button type="button" class="seg-tab ${_spellMode === 'ai' ? 'active' : ''}" style="padding:2px 8px;font-size:11px;" onclick="setSpellMode('ai')">✨ AI</button>
         </div>
+        ${_spellMode === 'local' ? `<button type="button" class="btn" style="padding:3px 7px;font-size:11px;" onclick="openLocalSpellModal()" title="Local Spell Check စနစ်များ ရွေးချယ်ရန်">⚙ Local Rules</button>` : ''}
         ${navBtns}
         <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="runActiveSpellCheck(false, false)">Check Page</button>
         <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="runActiveSpellCheck(true, false)">Check Book</button>
@@ -2139,7 +2140,7 @@ async function runWholeBookSpellCheck(skipChecked = false) {
     const res = await api(`/api/books/${currentBook.id}/spellcheck`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ page_num: null, skip_checked: !!skipChecked }),
+      body: JSON.stringify({ page_num: null, skip_checked: !!skipChecked, engines: _localSpellEngines }),
     });
     if (res.error) {
       showToast('Spell Check Error: ' + res.error);
@@ -2274,7 +2275,7 @@ async function runInlineSpellCheck() {
     const res = await api(`/api/books/${currentBook.id}/spellcheck`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ page_num: currentPageNum }),
+      body: JSON.stringify({ page_num: currentPageNum, engines: _localSpellEngines }),
     });
     if (res.error) {
       showToast('Spell Check Error: ' + res.error);
@@ -2641,6 +2642,67 @@ function closeAboutModal() {
   const m = document.getElementById('aboutModal');
   if (m) m.style.display = 'none';
 }
+
+let _localSpellEngines = { ocr_rules: true, word_dict: true, symspell: true, kenlm: true };
+let _kenlmAvailable = false;
+
+async function loadLocalSpellConfig() {
+  try {
+    const res = await api('/api/spellcheck/local-config');
+    if (res && res.engines) _localSpellEngines = res.engines;
+    _kenlmAvailable = !!res.kenlm_available;
+  } catch (e) {}
+}
+
+function openLocalSpellModal() {
+  const m = document.getElementById('localSpellModal');
+  if (!m) return;
+  document.getElementById('chkEngOcr').checked = !!_localSpellEngines.ocr_rules;
+  document.getElementById('chkEngWordDict').checked = !!_localSpellEngines.word_dict;
+  document.getElementById('chkEngSymspell').checked = !!_localSpellEngines.symspell;
+  document.getElementById('chkEngKenlm').checked = !!_localSpellEngines.kenlm;
+  const kBadge = document.getElementById('kenlmStatusBadge');
+  if (kBadge) {
+    kBadge.textContent = _kenlmAvailable ? 'Available' : 'Not installed on Windows';
+    kBadge.style.color = _kenlmAvailable ? '#15803d' : '#b45309';
+  }
+  m.style.display = 'flex';
+}
+
+function closeLocalSpellModal() {
+  const m = document.getElementById('localSpellModal');
+  if (m) m.style.display = 'none';
+}
+
+async function saveLocalSpellModal() {
+  const engines = {
+    ocr_rules: !!document.getElementById('chkEngOcr').checked,
+    word_dict: !!document.getElementById('chkEngWordDict').checked,
+    symspell: !!document.getElementById('chkEngSymspell').checked,
+    kenlm: !!document.getElementById('chkEngKenlm').checked,
+  };
+  if (!engines.ocr_rules && !engines.symspell && !engines.kenlm) {
+    showToast('အနည်းဆုံး စစ်ဆေးရေးစနစ် ၁ ခု ရွေးချယ်ပါ');
+    return;
+  }
+  try {
+    const res = await api('/api/spellcheck/local-config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ engines }),
+    });
+    if (res && res.engines) _localSpellEngines = res.engines;
+    closeLocalSpellModal();
+    showToast('✓ Local Spell Check စနစ်များ သိမ်းဆည်းပြီးပါပြီ');
+    if (spellCheckActive && _spellMode === 'local' && currentBook) {
+      runInlineSpellCheck();
+    }
+  } catch (err) {
+    showToast('Error: ' + (err.message || err));
+  }
+}
+
+document.addEventListener('DOMContentLoaded', loadLocalSpellConfig);
 
 async function openGeminiModal() {
   const m = document.getElementById('geminiModal');
@@ -3156,5 +3218,51 @@ async function applySelectedRunningHeads() {
 
 <div id="spellPopover" class="sc-popover" style="display:none;"></div>
 <div class="toast-bar" id="toastBar"></div>
+
+<div id="localSpellModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:75;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:12px;width:440px;max-width:94vw;padding:18px 20px;box-shadow:0 16px 40px rgba(0,0,0,.22);">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <h3 style="margin:0;font-size:15.5px;">⚙ Local Spell Check စနစ်များ ရွေးချယ်ရန်</h3>
+      <button type="button" class="btn" style="padding:3px 8px;font-size:12px;" onclick="closeLocalSpellModal()">Close</button>
+    </div>
+    <p style="font-size:12px;color:#475569;margin:0 0 12px 0;line-height:1.5;">
+      Local Spell Check စစ်ဆေးရာတွင် အသုံးပြုလိုသည့် စနစ်များကို ရွေးချယ်သတ်မှတ်နိုင်ပါသည် —
+    </p>
+    <div style="display:flex;flex-direction:column;gap:9px;font-size:13px;">
+      <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;padding:8px;border:1px solid #e2e8f0;border-radius:8px;">
+        <input type="checkbox" id="chkEngOcr" checked style="margin-top:2px;">
+        <div>
+          <div style="font-weight:600;">OCR Visual Rules</div>
+          <div style="font-size:11.5px;color:#64748b;">ပုံသဏ္ဌာန်ဆင်တူ စာလုံးမှားများ (စ/ဓ, တ/ထ, မ/ပ) နှင့် သင်္ကေတထပ်ခြင်းများကို စစ်ဆေးသည်</div>
+        </div>
+      </label>
+      <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;padding:8px;border:1px solid #e2e8f0;border-radius:8px;">
+        <input type="checkbox" id="chkEngWordDict" checked style="margin-top:2px;">
+        <div>
+          <div style="font-weight:600;">Myanmar WordDict + ပါဠိ/ဓမ္မ Whitelist</div>
+          <div style="font-size:11.5px;color:#64748b;"><code>myanmar-words</code> အဘိဓာန်နှင့် ပါဠိ/ဓမ္မ စကားလုံးများကို မှားယွင်းမပြင်မိအောင် ကာကွယ်သည်</div>
+        </div>
+      </label>
+      <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;padding:8px;border:1px solid #e2e8f0;border-radius:8px;">
+        <input type="checkbox" id="chkEngSymspell" checked style="margin-top:2px;">
+        <div>
+          <div style="font-weight:600;">SymSpell (Syllable Correction)</div>
+          <div style="font-size:11.5px;color:#64748b;">စာလုံးပေါင်း ၁ လုံးကွာ Syllable အမှားများကို ကြိမ်နှုန်းမြင့်စကားလုံးများဖြင့် ပြင်ဆင်သည်</div>
+        </div>
+      </label>
+      <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;padding:8px;border:1px solid #e2e8f0;border-radius:8px;">
+        <input type="checkbox" id="chkEngKenlm" checked style="margin-top:2px;">
+        <div>
+          <div style="font-weight:600;">KenLM Statistical Model <span id="kenlmStatusBadge" style="font-size:11px;font-weight:500;margin-left:4px;"></span></div>
+          <div style="font-size:11.5px;color:#64748b;">ဝါကျအစီအစဉ်လိုက် KenLM N-gram မော်ဒယ်ဖြင့် စစ်ဆေးသည် (Windows တွင် Python package မရှိပါက SymSpell ကိုသာ သုံးပါမည်)</div>
+        </div>
+      </label>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+      <button type="button" class="btn" onclick="closeLocalSpellModal()">Cancel</button>
+      <button type="button" class="btn btn-primary" onclick="saveLocalSpellModal()">Save & Apply</button>
+    </div>
+  </div>
+</div>
 </body>
 </html>

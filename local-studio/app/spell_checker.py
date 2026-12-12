@@ -223,9 +223,45 @@ def _best_ocr_confusion_syllable(syl: str) -> Optional[str]:
     return best_term
 
 
+DEFAULT_LOCAL_ENGINES = {
+    "ocr_rules": True,
+    "word_dict": True,
+    "symspell": True,
+    "kenlm": True,
+}
+
+
+def load_local_spell_config(cache_root: Path) -> dict:
+    cfg_path = cache_root / "local_spell_config.json"
+    out = dict(DEFAULT_LOCAL_ENGINES)
+    if cfg_path.is_file():
+        try:
+            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                for k in DEFAULT_LOCAL_ENGINES:
+                    if k in data:
+                        out[k] = bool(data[k])
+        except Exception:
+            pass
+    return out
+
+
+def save_local_spell_config(cache_root: Path, engines: dict) -> dict:
+    cfg_path = cache_root / "local_spell_config.json"
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    clean = dict(DEFAULT_LOCAL_ENGINES)
+    if isinstance(engines, dict):
+        for k in DEFAULT_LOCAL_ENGINES:
+            if k in engines:
+                clean[k] = bool(engines[k])
+    cfg_path.write_text(json.dumps(clean, ensure_ascii=False, indent=2), encoding="utf-8")
+    return clean
+
+
 def _check_text_enhanced(
     text: str,
     token_cache: Optional[Dict[str, Optional[str]]] = None,
+    engines: Optional[dict] = None,
 ) -> List[Tuple[str, str]]:
     """Syllable-aware SymSpell + Word-Level Dictionary + Burmese OCR Visual Confusion Rules."""
     from symspellpy import Verbosity
@@ -245,23 +281,29 @@ def _check_text_enhanced(
                 changes.append((tok, cached))
             continue
 
+        eng = engines or DEFAULT_LOCAL_ENGINES
+        use_word_dict = eng.get("word_dict", True)
+        use_ocr_rules = eng.get("ocr_rules", True)
+        use_symspell = eng.get("symspell", True)
+
         # 1. Word-level dictionary check (myanmar-words + Dhamma/Pali core whitelist)
-        if tok in _DHAMMA_PALI_WORDS or (_WORD_SET and tok in _WORD_SET):
+        if use_word_dict and (tok in _DHAMMA_PALI_WORDS or (_WORD_SET and tok in _WORD_SET)):
             if token_cache is not None:
                 token_cache[tok] = None
             continue
 
         # 2. OCR structural sanity checks (duplicate marks / stray virama)
-        cleaned = _DUP_MARK_RE.sub(r"\1", tok)
-        cleaned = _STRAY_VIRAMA_RE.sub("", cleaned)
-        if cleaned != tok and cleaned:
-            if token_cache is not None:
-                token_cache[tok] = cleaned
-            seen.add(tok)
-            changes.append((tok, cleaned))
-            continue
+        if use_ocr_rules:
+            cleaned = _DUP_MARK_RE.sub(r"\1", tok)
+            cleaned = _STRAY_VIRAMA_RE.sub("", cleaned)
+            if cleaned != tok and cleaned:
+                if token_cache is not None:
+                    token_cache[tok] = cleaned
+                seen.add(tok)
+                changes.append((tok, cleaned))
+                continue
 
-        if _is_likely_pali(tok):
+        if use_word_dict and _is_likely_pali(tok):
             if token_cache is not None:
                 token_cache[tok] = None
             continue
@@ -288,15 +330,17 @@ def _check_text_enhanced(
                     syl_variants.add(v.replace("\u1009", "\u1025"))
             if any(_SYMSPELL.lookup(v, Verbosity.TOP, max_edit_distance=0) for v in syl_variants):
                 continue
-            ocr_cand = _best_ocr_confusion_syllable(syl)
-            if ocr_cand:
-                fixed_sylls[si] = ocr_cand
-                changed = True
-                continue
-            sug = _SYMSPELL.lookup(syl, Verbosity.TOP, max_edit_distance=1)
-            if sug and sug[0].term != syl and sug[0].count >= 300:
-                fixed_sylls[si] = sug[0].term
-                changed = True
+            if use_ocr_rules:
+                ocr_cand = _best_ocr_confusion_syllable(syl)
+                if ocr_cand:
+                    fixed_sylls[si] = ocr_cand
+                    changed = True
+                    continue
+            if use_symspell:
+                sug = _SYMSPELL.lookup(syl, Verbosity.TOP, max_edit_distance=1)
+                if sug and sug[0].term != syl and sug[0].count >= 300:
+                    fixed_sylls[si] = sug[0].term
+                    changed = True
 
         candidate = "".join(fixed_sylls) if changed else None
         if candidate and candidate != tok:
@@ -316,9 +360,15 @@ def scan_book_spelling(
     page_num: Optional[int] = None,
     max_pages: Optional[int] = None,
     skip_pages: Optional[Set[int]] = None,
+    engines: Optional[dict] = None,
 ) -> dict:
     """Scan current page or book pages and return reviewable Original -> Suggested changes."""
     mode = init_spell_checker(cache_root)
+    eng = dict(load_local_spell_config(cache_root))
+    if isinstance(engines, dict):
+        for k in DEFAULT_LOCAL_ENGINES:
+            if k in engines:
+                eng[k] = bool(engines[k])
     results: List[dict] = []
     token_cache: Dict[str, Optional[str]] = {}
     ignored_words = set(book.get("ignored_spellings") or []) | load_global_dictionary(cache_root)
@@ -339,13 +389,13 @@ def scan_book_spelling(
             txt = (b.get("text") or "").strip()
             if not txt:
                 continue
-            if mode.startswith("kenlm+symspell") and _CORRECTOR is not None:
+            if eng.get("kenlm", True) and mode.startswith("kenlm+symspell") and _CORRECTOR is not None:
                 try:
                     _, changes = _CORRECTOR.correct(txt, return_changes=True)
                 except Exception:
                     changes = []
             else:
-                changes = _check_text_enhanced(txt, token_cache=token_cache)
+                changes = _check_text_enhanced(txt, token_cache=token_cache, engines=eng)
 
             for wrong, right in changes:
                 if not wrong or not right or wrong == right:
@@ -367,7 +417,9 @@ def scan_book_spelling(
                     }
                 )
 
-    return {"engine": mode, "suggestions": results, "scanned_pages": [p.get("page_num") for p in target_pages]}
+    active_names = [k for k in ("ocr_rules", "word_dict", "symspell", "kenlm") if eng.get(k) and (k != "kenlm" or mode.startswith("kenlm+symspell"))]
+    active_label = "+".join(active_names) if active_names else "none"
+    return {"engine": active_label, "active_engines": eng, "suggestions": results, "scanned_pages": [p.get("page_num") for p in target_pages]}
 
 
 # ---------------------------------------------------------------------------
