@@ -247,37 +247,99 @@ def load_local_spell_config(cache_root: Path) -> dict:
     return out
 
 
-def install_kenlm(cache_root: Path) -> dict:
-    global _CORRECTOR, _SYMSPELL, _ENGINE_MODE
-    last_err = ""
-    for pkg in ("kenlm", "https://github.com/kpu/kenlm/archive/master.zip"):
-        try:
-            proc = subprocess.run(
-                [sys.executable, "-m", "pip", "install", "--prefer-binary", pkg],
-                capture_output=True,
-                text=True,
-                timeout=180,
-            )
-            if proc.returncode == 0:
-                with _INIT_LOCK:
-                    _CORRECTOR = None
-                    _SYMSPELL = None
-                    _ENGINE_MODE = "uninitialized"
-                mode = init_spell_checker(cache_root)
-                ok = mode.startswith("kenlm+symspell")
-                return {
-                    "ok": ok,
-                    "kenlm_available": ok,
-                    "message": "KenLM installed successfully!" if ok else "Installed package, but KenLM failed to load.",
-                }
-            last_err = (proc.stderr or proc.stdout or "").strip()[-400:]
-        except Exception as exc:
-            last_err = str(exc)
-    return {
-        "ok": False,
-        "kenlm_available": False,
-        "message": f"Windows တွင် KenLM install မအောင်မြင်ပါ (MSVC C++ Build Tools လိုအပ်နိုင်ပါသည်): {last_err}",
-    }
+_KENLM_INSTALL_LOCK = threading.Lock()
+_KENLM_INSTALL_STATE: dict = {
+    "status": "idle",  # idle | running | success | error
+    "log": [],
+    "message": "",
+    "kenlm_available": False,
+}
+
+
+def get_kenlm_install_status() -> dict:
+    with _KENLM_INSTALL_LOCK:
+        return {
+            "status": _KENLM_INSTALL_STATE["status"],
+            "message": _KENLM_INSTALL_STATE["message"],
+            "kenlm_available": _KENLM_INSTALL_STATE["kenlm_available"] or _ENGINE_MODE.startswith("kenlm+symspell"),
+            "log": "\n".join(_KENLM_INSTALL_STATE["log"][-14:]),
+        }
+
+
+def start_kenlm_install(cache_root: Path) -> dict:
+    with _KENLM_INSTALL_LOCK:
+        if _KENLM_INSTALL_STATE["status"] == "running":
+            return get_kenlm_install_status()
+        _KENLM_INSTALL_STATE["status"] = "running"
+        _KENLM_INSTALL_STATE["log"] = ["Starting KenLM installation..."]
+        _KENLM_INSTALL_STATE["message"] = "Installing KenLM..."
+        _KENLM_INSTALL_STATE["kenlm_available"] = False
+
+    def _worker() -> None:
+        global _CORRECTOR, _SYMSPELL, _ENGINE_MODE
+        last_lines: List[str] = []
+        installed = False
+        for pkg in ("kenlm", "https://github.com/kpu/kenlm/archive/master.zip"):
+            with _KENLM_INSTALL_LOCK:
+                _KENLM_INSTALL_STATE["log"].append(f"> pip install --prefer-binary {pkg}")
+            try:
+                proc = subprocess.Popen(
+                    [sys.executable, "-m", "pip", "install", "--prefer-binary", pkg],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                assert proc.stdout is not None
+                for raw_line in proc.stdout:
+                    line = raw_line.rstrip()
+                    if not line:
+                        continue
+                    last_lines.append(line)
+                    with _KENLM_INSTALL_LOCK:
+                        _KENLM_INSTALL_STATE["log"].append(line)
+                        if len(_KENLM_INSTALL_STATE["log"]) > 60:
+                            _KENLM_INSTALL_STATE["log"] = _KENLM_INSTALL_STATE["log"][-60:]
+                rc = proc.wait(timeout=240)
+                if rc == 0:
+                    installed = True
+                    break
+                joined = "\n".join(last_lines[-20:])
+                if "Microsoft Visual C++" in joined or "cl.exe" in joined:
+                    break
+            except Exception as exc:
+                with _KENLM_INSTALL_LOCK:
+                    _KENLM_INSTALL_STATE["log"].append(f"Error: {exc}")
+
+        if installed:
+            with _INIT_LOCK:
+                _CORRECTOR = None
+                _SYMSPELL = None
+                _ENGINE_MODE = "uninitialized"
+            mode = init_spell_checker(cache_root)
+            ok = mode.startswith("kenlm+symspell")
+            with _KENLM_INSTALL_LOCK:
+                _KENLM_INSTALL_STATE["status"] = "success" if ok else "error"
+                _KENLM_INSTALL_STATE["kenlm_available"] = ok
+                _KENLM_INSTALL_STATE["message"] = (
+                    "✓ KenLM install ပြီးပါပြီ (Available)!"
+                    if ok
+                    else "Package installed, but KenLM failed to import."
+                )
+        else:
+            joined = "\n".join(last_lines[-20:])
+            if "Microsoft Visual C++" in joined or "cl.exe" in joined:
+                msg = "Windows တွင် MSVC C++ Build Tools မရှိသေး၍ KenLM build မလုပ်နိုင်ပါ (SymSpell ဖြင့် ပုံမှန်အတိုင်း စစ်နိုင်ပါသည်)။"
+            else:
+                msg = "KenLM install မအောင်မြင်ပါ — အောက်ပါ Log ကို ကြည့်ပါ။"
+            with _KENLM_INSTALL_LOCK:
+                _KENLM_INSTALL_STATE["status"] = "error"
+                _KENLM_INSTALL_STATE["kenlm_available"] = False
+                _KENLM_INSTALL_STATE["message"] = msg
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return get_kenlm_install_status()
 
 
 def save_local_spell_config(cache_root: Path, engines: dict) -> dict:

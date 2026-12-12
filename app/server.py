@@ -130,6 +130,10 @@ def make_handler(manager: BookManager):
                 self._send_json(manager.get_local_spell_config())
                 return
 
+            if path == "/api/spellcheck/install-kenlm/status":
+                self._send_json(manager.get_kenlm_install_status())
+                return
+
             if path == "/api/books":
                 self._send_json({"books": manager.list_books()})
                 return
@@ -263,8 +267,8 @@ def make_handler(manager: BookManager):
                 return
 
             if path == "/api/spellcheck/install-kenlm":
-                res = manager.install_kenlm_engine()
-                self._send_json(res, status=200 if res.get("ok") else 400)
+                res = manager.start_kenlm_install()
+                self._send_json(res)
                 return
 
             if path == "/api/remote/test":

@@ -2705,30 +2705,62 @@ function openLocalSpellModal() {
   const kBtn = document.getElementById('btnInstallKenlm');
   if (kBtn) kBtn.style.display = _kenlmAvailable ? 'none' : 'inline-flex';
   m.style.display = 'flex';
+  pollKenlmInstallStatus(true);
+}
+
+let _kenlmPollTimer = null;
+async function pollKenlmInstallStatus(onceOnly = false) {
+  try {
+    const res = await api('/api/spellcheck/install-kenlm/status');
+    const btn = document.getElementById('btnInstallKenlm');
+    const badge = document.getElementById('kenlmStatusBadge');
+    const msgEl = document.getElementById('kenlmInstallMsg');
+    const logEl = document.getElementById('kenlmInstallLogBox');
+    if (res.kenlm_available) _kenlmAvailable = true;
+
+    if (res.status === 'running') {
+      if (btn) { btn.disabled = true; btn.textContent = 'Installing…'; btn.style.display = 'inline-flex'; }
+      if (badge) { badge.textContent = 'Installing…'; badge.style.color = '#2563eb'; }
+      if (msgEl) { msgEl.style.display = 'block'; msgEl.style.color = '#2563eb'; msgEl.textContent = res.message || 'Installing KenLM...'; }
+      if (logEl && res.log) { logEl.style.display = 'block'; logEl.textContent = res.log; logEl.scrollTop = logEl.scrollHeight; }
+      clearTimeout(_kenlmPollTimer);
+      _kenlmPollTimer = setTimeout(() => pollKenlmInstallStatus(false), 1200);
+      return;
+    }
+
+    clearTimeout(_kenlmPollTimer);
+    if (res.status === 'success' || _kenlmAvailable) {
+      if (badge) { badge.textContent = 'Available'; badge.style.color = '#15803d'; }
+      if (btn) { btn.style.display = 'none'; btn.disabled = false; btn.textContent = 'Install KenLM'; }
+      if (res.status === 'success' && msgEl) { msgEl.style.display = 'block'; msgEl.style.color = '#15803d'; msgEl.textContent = res.message || '✓ KenLM installed!'; }
+      if (logEl && res.log && res.status === 'success') { logEl.style.display = 'block'; logEl.textContent = res.log; }
+    } else if (res.status === 'error') {
+      if (badge) { badge.textContent = 'Install failed'; badge.style.color = '#b91c1c'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Retry Install'; btn.style.display = 'inline-flex'; }
+      if (msgEl) { msgEl.style.display = 'block'; msgEl.style.color = '#b91c1c'; msgEl.textContent = res.message || 'Install failed'; }
+      if (logEl && res.log) { logEl.style.display = 'block'; logEl.textContent = res.log; logEl.scrollTop = logEl.scrollHeight; }
+    } else if (!onceOnly) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Install KenLM'; }
+    }
+  } catch (e) {}
 }
 
 async function installKenlmFromModal() {
   const btn = document.getElementById('btnInstallKenlm');
   const badge = document.getElementById('kenlmStatusBadge');
+  const msgEl = document.getElementById('kenlmInstallMsg');
+  const logEl = document.getElementById('kenlmInstallLogBox');
   if (btn) { btn.disabled = true; btn.textContent = 'Installing…'; }
-  if (badge) { badge.textContent = 'Installing KenLM…'; badge.style.color = '#2563eb'; }
+  if (badge) { badge.textContent = 'Installing…'; badge.style.color = '#2563eb'; }
+  if (msgEl) { msgEl.style.display = 'block'; msgEl.style.color = '#2563eb'; msgEl.textContent = 'Starting KenLM installation...'; }
+  if (logEl) { logEl.style.display = 'block'; logEl.textContent = 'Starting pip install...'; }
   try {
-    const res = await api('/api/spellcheck/install-kenlm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    _kenlmAvailable = !!res.kenlm_available;
-    if (badge) {
-      badge.textContent = _kenlmAvailable ? 'Available' : 'Install failed';
-      badge.style.color = _kenlmAvailable ? '#15803d' : '#b91c1c';
-    }
-    if (btn) {
-      btn.disabled = false;
-      btn.style.display = _kenlmAvailable ? 'none' : 'inline-flex';
-      btn.textContent = 'Install KenLM';
-    }
-    showToast(res.message || (_kenlmAvailable ? 'KenLM installed!' : 'Install failed'), 4500);
+    await api('/api/spellcheck/install-kenlm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    pollKenlmInstallStatus(false);
   } catch (err) {
     if (btn) { btn.disabled = false; btn.textContent = 'Install KenLM'; }
     if (badge) { badge.textContent = 'Install failed'; badge.style.color = '#b91c1c'; }
-    showToast(err.message || String(err), 5000);
+    if (msgEl) { msgEl.style.display = 'block'; msgEl.style.color = '#b91c1c'; msgEl.textContent = err.message || String(err); }
   }
 }
 
@@ -3323,6 +3355,8 @@ async function applySelectedRunningHeads() {
         <div>
           <div style="font-weight:600;">saturngod/myanmar_spelling_checker (KenLM) <span id="kenlmStatusBadge" style="font-size:11px;font-weight:500;margin-left:4px;"></span> <button type="button" id="btnInstallKenlm" class="btn" style="display:none;padding:1px 7px;font-size:10.5px;margin-left:4px;border-color:#2563eb;color:#1d4ed8;" onclick="event.preventDefault();event.stopPropagation();installKenlmFromModal()">Install KenLM</button></div>
           <div style="font-size:11.5px;color:#64748b;">ဝါကျအစီအစဉ်လိုက် KenLM N-gram မော်ဒယ်ဖြင့် စစ်ဆေးသည် (Windows တွင် Python package မရှိပါက SymSpell ကိုသာ သုံးပါမည်)</div>
+          <div id="kenlmInstallMsg" style="display:none;font-size:11.5px;margin-top:5px;font-weight:600;"></div>
+          <pre id="kenlmInstallLogBox" style="display:none;margin:5px 0 0 0;padding:6px 8px;background:#0f172a;color:#e2e8f0;border-radius:6px;font-size:10.5px;max-height:110px;overflow:auto;white-space:pre-wrap;word-break:break-word;"></pre>
         </div>
       </label>
     </div>

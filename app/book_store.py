@@ -16,7 +16,7 @@ import uuid
 from PIL import Image
 
 from .surya_client import OCRBlock, ocr_image_via_llama
-from .spell_checker import add_to_global_dictionary, gemini_check_pages, init_spell_checker, install_kenlm, list_gemini_models, load_gemini_config, load_local_spell_config, save_gemini_config, save_local_spell_config, scan_book_spelling
+from .spell_checker import add_to_global_dictionary, gemini_check_pages, get_kenlm_install_status, init_spell_checker, list_gemini_models, load_gemini_config, load_local_spell_config, save_gemini_config, save_local_spell_config, scan_book_spelling, start_kenlm_install
 from .myanmar_tools import (
     check_page_quality,
     detect_running_heads,
@@ -777,8 +777,11 @@ class BookManager:
         cfg = save_local_spell_config(self.root_dir, engines)
         return self.get_local_spell_config()
 
-    def install_kenlm_engine(self) -> dict:
-        return install_kenlm(self.root_dir)
+    def start_kenlm_install(self) -> dict:
+        return start_kenlm_install(self.root_dir)
+
+    def get_kenlm_install_status(self) -> dict:
+        return get_kenlm_install_status()
 
     def spellcheck_book(self, book_id: str, page_num: Optional[int] = None, skip_checked: bool = False, engines: Optional[dict] = None) -> Optional[dict]:
         with self._lock:
