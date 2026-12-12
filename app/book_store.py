@@ -889,6 +889,16 @@ class BookManager:
             bdir = self.book_dir(book_id)
             thumbs_dir = bdir / "thumbs"
 
+            # Clear previous duplicate flags first so re-running cleans stale results
+            for p in pages:
+                p.pop("duplicate_of", None)
+                reasons = p.get("check_reasons") or []
+                cleaned = [r for r in reasons if not str(r).startswith("Possible duplicate of")]
+                if len(cleaned) != len(reasons):
+                    p["check_reasons"] = cleaned
+                    if not cleaned and p.get("status") == "done":
+                        p["needs_check"] = False
+
             def _page_text_norm(p: dict) -> str:
                 if p.get("status") != "done" or p.get("mode") == "skip":
                     return ""
@@ -908,10 +918,24 @@ class BookManager:
                     return None
                 try:
                     with Image.open(tp) as im:
-                        g = im.convert("L").resize((16, 16))
+                        w, h = im.size
+                        # Crop inner content area to ignore white margins
+                        box = (int(w * 0.12), int(h * 0.10), int(w * 0.88), int(h * 0.90))
+                        g = im.crop(box).convert("L").resize((48, 48))
                         return list(g.getdata())
                 except Exception:
                     return None
+
+            def _pearson(v1, v2) -> float:
+                n = len(v1)
+                m1 = sum(v1) / n
+                m2 = sum(v2) / n
+                num = sum((a - m1) * (b - m2) for a, b in zip(v1, v2))
+                d1 = sum((a - m1) ** 2 for a in v1) ** 0.5
+                d2 = sum((b - m2) ** 2 for b in v2) ** 0.5
+                if d1 < 1e-6 or d2 < 1e-6:
+                    return 0.0
+                return num / (d1 * d2)
 
             duplicates = []
             prev_txt = _page_text_norm(pages[0]) if pages else ""
@@ -925,17 +949,26 @@ class BookManager:
                 matched_reason = None
                 score = 0.0
 
-                if len(prev_txt) >= 20 and len(cur_txt) >= 20:
+                both_have_text = (
+                    prev.get("status") == "done"
+                    and cur.get("status") == "done"
+                    and len(prev_txt) >= 30
+                    and len(cur_txt) >= 30
+                )
+
+                if both_have_text:
                     ratio = difflib.SequenceMatcher(None, prev_txt[:800], cur_txt[:800]).ratio()
                     if ratio >= 0.85:
                         matched_reason = "text"
                         score = round(ratio, 3)
-
-                if not matched_reason and prev_vec is not None and cur_vec is not None:
-                    mad = sum(abs(a - b) for a, b in zip(prev_vec, cur_vec)) / (255.0 * len(prev_vec))
-                    if mad <= 0.035:
-                        matched_reason = "visual"
-                        score = round(1.0 - mad, 3)
+                elif cur.get("mode") != "skip" and prev.get("mode") != "skip":
+                    # Visual fallback ONLY when OCR text is not yet available on both pages
+                    if prev_vec is not None and cur_vec is not None:
+                        corr = _pearson(prev_vec, cur_vec)
+                        mad = sum(abs(a - b) for a, b in zip(prev_vec, cur_vec)) / (255.0 * len(prev_vec))
+                        if corr >= 0.94 and mad <= 0.025:
+                            matched_reason = "visual"
+                            score = round(corr, 3)
 
                 if matched_reason and cur.get("mode") != "skip":
                     cur["needs_check"] = True
@@ -952,8 +985,6 @@ class BookManager:
                             "score": score,
                         }
                     )
-                else:
-                    cur.pop("duplicate_of", None)
 
                 prev_txt = cur_txt
                 prev_vec = cur_vec
