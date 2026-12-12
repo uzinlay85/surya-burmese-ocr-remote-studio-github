@@ -15,7 +15,7 @@ import uuid
 from PIL import Image
 
 from .surya_client import OCRBlock, ocr_image_via_llama
-from .spell_checker import add_to_global_dictionary, gemini_check_pages, load_gemini_config, save_gemini_config, scan_book_spelling
+from .spell_checker import add_to_global_dictionary, gemini_check_pages, list_gemini_models, load_gemini_config, save_gemini_config, scan_book_spelling
 from .myanmar_tools import (
     check_page_quality,
     detect_running_heads,
@@ -760,3 +760,6 @@ class BookManager:
                     }
                     self._save(book_id)
         return res
+
+    def fetch_gemini_models(self, api_key: str = "") -> dict:
+        return list_gemini_models(self.root_dir, api_key=api_key)

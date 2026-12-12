@@ -95,6 +95,15 @@ def make_handler(manager: BookManager):
                 self._send_json({"workers": manager.get_remote_workers(), "concurrency": manager.get_concurrency()})
                 return
 
+            if path == "/api/gemini/models":
+                body = self._read_json_body()
+                try:
+                    res = manager.fetch_gemini_models(body.get("api_key", ""))
+                    self._send_json(res)
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                return
+
             if path == "/api/gemini/config":
                 self._send_json(manager.get_gemini_config_public())
                 return

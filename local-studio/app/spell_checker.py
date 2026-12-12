@@ -550,3 +550,90 @@ def gemini_check_pages(
             )
 
     return {"engine": f"gemini:{model}", "suggestions": results}
+
+
+def _score_gemini_model_for_proofreading(model_id: str) -> tuple:
+    """Rank Gemini models for Burmese/Pali proofreading: newer stable Flash first, then Pro, then Flash-Lite."""
+    low = model_id.lower()
+    # Extract major.minor version if present (e.g. 2.5, 2.0, 1.5, 3.0)
+    m = re.search(r"gemini-(\d+(?:\.\d+)?)", low)
+    ver = float(m.group(1)) if m else 0.0
+    is_exp = any(x in low for x in ("exp", "preview", "thinking", "audio", "image", "tts", "live", "robotics", "computer"))
+    is_lite = "lite" in low or "8b" in low
+    is_flash = "flash" in low and not is_lite
+    is_pro = "pro" in low
+    is_latest_alias = low.endswith("-latest")
+
+    # Tier: stable flash (4) > stable pro (3) > flash-lite (2) > other gemini (1)
+    if is_flash and not is_exp:
+        tier = 4
+    elif is_pro and not is_exp:
+        tier = 3
+    elif is_lite and not is_exp:
+        tier = 2
+    else:
+        tier = 1
+    return (tier, ver, 0 if is_latest_alias else 1, 0 if is_exp else 1, model_id)
+
+
+def list_gemini_models(cache_root: Path, api_key: str = "") -> dict:
+    """Fetch available generateContent models from Gemini API and rank best for spellcheck."""
+    import urllib.error
+    import urllib.request
+
+    key = (api_key or "").strip() or load_gemini_config(cache_root).get("api_key", "")
+    if not key:
+        raise RuntimeError("API Key ထည့်သွင်းပေးပါ။")
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models?key={key}&pageSize=100"
+    req = urllib.request.Request(url, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=15.0) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        err_body = ""
+        try:
+            err_body = e.read().decode("utf-8", errors="replace")
+        except Exception:
+            pass
+        raise RuntimeError(f"API Key စစ်ဆေးမရပါ (HTTP {e.code}): {err_body[:180]}")
+
+    models = []
+    for m in data.get("models") or []:
+        name = (m.get("name") or "").replace("models/", "")
+        methods = m.get("supportedGenerationMethods") or []
+        if "generateContent" not in methods:
+            continue
+        low = name.lower()
+        if not low.startswith("gemini"):
+            continue
+        if any(bad in low for bad in ("embedding", "aqa", "imagen", "veo", "tts", "audio", "image-generation")):
+            continue
+        models.append({
+            "id": name,
+            "display_name": m.get("displayName") or name,
+            "_score": _score_gemini_model_for_proofreading(name),
+        })
+
+    models.sort(key=lambda x: x["_score"], reverse=True)
+    out = []
+    for idx, m in enumerate(models):
+        is_best = idx == 0
+        low = m["id"].lower()
+        if is_best:
+            note = "★ Best for Burmese & Pali Spell Check (Fast & Accurate)"
+        elif "pro" in low:
+            note = "Deepest Reasoning (Slower / Higher Quota)"
+        elif "lite" in low:
+            note = "Ultra-Fast / Lightweight"
+        else:
+            note = m["display_name"]
+        out.append({
+            "id": m["id"],
+            "display_name": m["display_name"],
+            "recommended": is_best,
+            "note": note,
+        })
+
+    best_id = out[0]["id"] if out else _DEFAULT_GEMINI_MODEL
+    return {"models": out, "best_model": best_id}
