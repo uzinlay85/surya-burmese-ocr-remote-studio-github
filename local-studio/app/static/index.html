@@ -269,6 +269,7 @@
   <button class="btn" id="btnRedo" style="display:none;" title="Redo (Ctrl+Shift+Z)" onclick="redoAction()">↷ Redo</button>
   <button class="btn" id="btnModels" onclick="openModelsModal()">Colab GPU URL</button>
   <button class="btn" id="btnGemini" onclick="openGeminiModal()" title="Gemini API Key ဖြင့် စာလုံးပေါင်းစစ်ဆေးရန်">✨ Gemini API</button>
+  <button class="btn" id="btnAbout" onclick="openAboutModal()" title="About &amp; Credits">ⓘ About</button>
   <button class="btn" id="btnPause" style="display:none;">Pause</button>
   <div class="dropdown" id="exportWrap" style="display:none;">
     <button class="btn btn-primary" id="btnExport">Export ▾</button>
@@ -600,7 +601,7 @@ function showWorkspace(yes) {
 
 let _pollBusy = false;
 function _isAnyModalOpen() {
-  return ['exportModal', 'runningHeadsModal', 'modelsModal', 'findReplaceModal', 'spellCheckModal', 'geminiModal'].some(id => {
+  return ['exportModal', 'runningHeadsModal', 'modelsModal', 'findReplaceModal', 'spellCheckModal', 'geminiModal', 'aboutModal'].some(id => {
     const el = document.getElementById(id);
     return el && el.style.display === 'flex';
   });
@@ -2396,6 +2397,15 @@ async function deleteGeminiKey() {
   showToast('Gemini API Key ကို ဖျက်လိုက်ပါပြီ');
 }
 
+function openAboutModal() {
+  const m = document.getElementById('aboutModal');
+  if (m) m.style.display = 'flex';
+}
+function closeAboutModal() {
+  const m = document.getElementById('aboutModal');
+  if (m) m.style.display = 'none';
+}
+
 async function openGeminiModal() {
   const m = document.getElementById('geminiModal');
   if (m) m.style.display = 'flex';
@@ -2865,6 +2875,40 @@ async function applySelectedRunningHeads() {
     <div style="display:flex;justify-content:flex-end;gap:8px;">
       <button class="btn" onclick="closeGeminiModal()">Cancel</button>
       <button class="btn btn-primary" onclick="saveGeminiModal()">Save</button>
+    </div>
+  </div>
+</div>
+
+
+<div id="aboutModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:69;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:12px;width:560px;max-width:95vw;max-height:88vh;overflow-y:auto;padding:22px 24px;box-shadow:0 16px 40px rgba(0,0,0,.22);">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <div>
+        <h3 style="margin:0;font-size:17px;">Surya Burmese OCR Remote Studio</h3>
+        <div style="font-size:11.5px;color:#64748b;margin-top:2px;">Cloud T4 GPU + Lightweight Local Proofreading Studio</div>
+      </div>
+      <button class="btn" onclick="closeAboutModal()">Close</button>
+    </div>
+
+    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px;margin-bottom:12px;font-size:12.5px;line-height:1.6;color:#334155;">
+      <div style="font-weight:700;color:#0f172a;margin-bottom:4px;">ရည်ရွယ်ချက် (Purpose)</div>
+      Local PC များတွင် RAM နှင့် GPU အရင်းအမြစ် နည်းပါးသဖြင့် ကြီးမားသော မြန်မာ၊ ပါဠိ နှင့် နိဿယ PDF စာအုပ်များကို OCR ဖတ်ရှုရာ၌ အခက်အခဲရှိသူများအတွက် <b>Cloud GPU (Google Colab / Kaggle T4)</b> စနစ်ကို ချိတ်ဆက်အသုံးပြုပြီး လိုအပ်သူတိုင်း အဆင်ပြေလွယ်ကူစွာ စာအုပ်ဒစ်ဂျစ်တယ် ပြုလုပ်နိုင်ရန် ရည်ရွယ်တည်ဆောက်ထားခြင်း ဖြစ်ပါသည်။
+    </div>
+
+    <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:12px;margin-bottom:12px;font-size:12.5px;line-height:1.6;color:#14532d;">
+      <div style="font-weight:700;margin-bottom:4px;">အခြေခံ ဒီဇိုင်းနှင့် AI Agent ပူးပေါင်းတည်ဆောက်မှု</div>
+      ဤ Studio ၏ Workspace ပုံစံနှင့် အဓိကအယူအဆများကို <b>Saturngod ၏ PDFlah</b> ကို အခြေခံ၍ ယူသုံးထားခြင်း ဖြစ်ပါသည်။ Remote Cloud GPU စနစ်၊ Smart Book Tools၊ Word/EPUB Export နှင့် Burmese/Pāḷi Spell Check စနစ်များကို <b>AI Agent</b> ၏ အကူအညီဖြင့် ပူးပေါင်းရေးသား တည်ဆောက်ထားပါသည်။
+    </div>
+
+    <div style="border:1px solid #e2e8f0;border-radius:8px;padding:12px;font-size:12.5px;line-height:1.65;">
+      <div style="font-weight:700;color:#0f172a;margin-bottom:6px;">မူရင်း Models နှင့် ကျေးဇူးတင်လွှာ (Credits &amp; Links)</div>
+      <ul style="margin:0;padding-left:18px;color:#334155;">
+        <li><b>UI &amp; Workflow Inspiration:</b> Saturngod — <b>PDFlah</b></li>
+        <li><b>Burmese / Pāḷi OCR Model:</b> <a href="https://huggingface.co/pndaza/surya-ocr-burmese-8bit-GGUF" target="_blank" rel="noopener" style="color:#2563eb;">pndaza/surya-ocr-burmese-8bit-GGUF</a></li>
+        <li><b>Burmese Spell Check Model:</b> <a href="https://huggingface.co/saturngod/myanmar_spelling_checker" target="_blank" rel="noopener" style="color:#2563eb;">saturngod/myanmar_spelling_checker</a></li>
+        <li><b>Burmese Word Dictionary:</b> <a href="https://github.com/myanmartools/myanmar-words" target="_blank" rel="noopener" style="color:#2563eb;">myanmartools/myanmar-words</a></li>
+        <li><b>Project GitHub:</b> <a href="https://github.com/uzinlay85/surya-burmese-ocr-remote-studio-github" target="_blank" rel="noopener" style="color:#2563eb;">uzinlay85/surya-burmese-ocr-remote-studio-github</a></li>
+      </ul>
     </div>
   </div>
 </div>
