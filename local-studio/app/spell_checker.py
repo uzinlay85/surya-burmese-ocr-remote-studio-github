@@ -515,7 +515,8 @@ def gemini_check_pages(
         try:
             items = _call_gemini_json(api_key, model, prompt)
         except RuntimeError as err:
-            if "HTTP 404" not in str(err):
+            err_s = str(err)
+            if "HTTP 404" not in err_s and "HTTP 429" not in err_s:
                 raise
             if fallback_models is None:
                 try:
@@ -524,6 +525,7 @@ def gemini_check_pages(
                 except Exception:
                     fallback_models = []
             items = None
+            last_fb_err = err
             for cand_m in fallback_models:
                 try:
                     items = _call_gemini_json(api_key, cand_m, prompt)
@@ -531,11 +533,16 @@ def gemini_check_pages(
                     save_gemini_config(cache_root, api_key, model)
                     break
                 except RuntimeError as err2:
-                    if "HTTP 404" in str(err2):
+                    last_fb_err = err2
+                    if "HTTP 404" in str(err2) or "HTTP 429" in str(err2):
                         continue
                     raise
             if items is None:
-                raise err
+                if "HTTP 429" in str(last_fb_err):
+                    raise RuntimeError(
+                        "Gemini API Quota ပြည့်နေပါသည် (HTTP 429)။ Google AI Studio (aistudio.google.com) တွင် Free Tier Quota / Billing ကို စစ်ဆေးပါ သို့မဟုတ် ၁ မိနစ်ခန့်စောင့်ပြီး ပြန်စမ်းပါ။"
+                    )
+                raise last_fb_err
         for it in items:
             if not isinstance(it, dict):
                 continue
@@ -588,12 +595,12 @@ def _score_gemini_model_for_proofreading(model_id: str) -> tuple:
     is_pro = "pro" in low
     is_latest_alias = low.endswith("-latest")
 
-    # Tier: stable flash (4) > stable pro (3) > flash-lite (2) > other gemini (1)
+    # Tier: stable flash (4) > flash-lite (3) > stable pro (2) > other gemini (1)
     if is_flash and not is_exp:
         tier = 4
-    elif is_pro and not is_exp:
-        tier = 3
     elif is_lite and not is_exp:
+        tier = 3
+    elif is_pro and not is_exp:
         tier = 2
     else:
         tier = 1
