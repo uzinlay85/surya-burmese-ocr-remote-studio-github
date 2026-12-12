@@ -222,10 +222,13 @@
   .c-act-btn.ch-on { background: #dbeafe; border-color: #3b82f6; color: #1d4ed8; }
   .c-act-btn.sec-on { background: #f3e8ff; border-color: #a855f7; color: #6b21a8; }
 
-.sc-mark { border-bottom: 2px wavy #dc2626; background: #fef2f2; cursor: pointer; border-radius: 2px; padding: 0 1px; }
-.sc-mark:hover { background: #fee2e2; }
-.sc-mark.sc-pali { border-bottom-color: #d97706; background: #fffbeb; }
-.sc-mark.sc-pali:hover { background: #fef3c7; }
+.sc-mark { background: #fee2e2; color: #991b1b; border-bottom: 2.5px solid #dc2626; box-shadow: 0 0 0 1px #fca5a5; font-weight: 700; cursor: pointer; border-radius: 4px; padding: 1px 4px; transition: background .15s; }
+.sc-mark:hover { background: #fecaca; }
+.sc-mark.sc-pali { background: #fef3c7; color: #92400e; border-bottom-color: #d97706; box-shadow: 0 0 0 1px #fcd34d; }
+.sc-mark.sc-pali:hover { background: #fde68a; }
+.sc-chip { display:inline-flex; align-items:center; gap:4px; background:#fff; border:1px solid #fca5a5; color:#991b1b; border-radius:999px; padding:2px 8px; font-size:11.5px; cursor:pointer; }
+.sc-chip:hover { background:#fef2f2; }
+.res-block.has-sc { border-left: 3px solid #ef4444; background: #fffafa; }
 .sc-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:7px 10px; margin-bottom:10px; font-size:12px; }
 .sc-popover { position:fixed; z-index:80; background:#fff; border:1px solid #cbd5e1; border-radius:10px; box-shadow:0 10px 28px rgba(0,0,0,.18); padding:10px 12px; width:270px; font-size:12.5px; }
 
@@ -615,7 +618,6 @@ function renderAll() {
   renderHeader();
   renderPageList();
   renderCurrentPage();
-  if (spellCheckActive) { if (_bookSpellScanned) { _spellSuggestions = _bookSpellMap[currentPageNum] || []; renderResult(); } else { runInlineSpellCheck(); } }
 }
 
 function renderHeader() {
@@ -736,8 +738,14 @@ function selectPage(num) {
   closeSpellPopover();
   currentPageNum = num;
   selectedBlockIdx = null;
+  if (spellCheckActive && _bookSpellScanned) {
+    _spellSuggestions = _bookSpellMap[currentPageNum] || [];
+  }
   renderPageList();
   renderCurrentPage();
+  if (spellCheckActive && !_bookSpellScanned) {
+    runInlineSpellCheck();
+  }
 }
 
 function renderCurrentPage() {
@@ -882,6 +890,7 @@ function renderResult() {
         <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="runWholeBookSpellCheck()">Scan Whole Book</button>
         <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="stopInlineSpellCheck()">Exit</button>
       </div>
+      ${cnt ? `<div style="width:100%;display:flex;flex-wrap:wrap;gap:5px;padding-top:4px;border-top:1px dashed #cbd5e1;">` + _spellSuggestions.map((s, idx) => `<button type="button" class="sc-chip" onclick="focusSpellMark(${idx})"><b>B${(s.block_idx||0)+1}:</b> <span style="text-decoration:line-through;">${esc(s.original)}</span> → <span style="color:#15803d;font-weight:700;">${esc(s.suggested)}</span></button>`).join('') + `</div>` : ''}
     </div>`;
   }
   if (resultTab === 'edit') {
@@ -904,6 +913,7 @@ function renderResult() {
     const cls = ['res-block'];
     if (selectedBlockIdx === i) cls.push('selected');
     if (b.excluded) cls.push('excluded');
+    if (spellCheckActive && !b.excluded && _spellSuggestions.some(s => s.block_idx === i && s.page_num === currentPageNum)) cls.push('has-sc');
     const hasTable = (b.html || '').toLowerCase().includes('<table');
     const alignStyle = b.align === 'center' ? 'text-align:center;' : '';
     let extraStyle = alignStyle;
@@ -1801,6 +1811,7 @@ async function runWholeBookSpellCheck() {
       _spellSuggestions = [];
       showToast('✓ စာအုပ်တစ်အုပ်လုံးတွင် စာလုံးပေါင်း အမှားမတွေ့ပါ', 3500);
     } else {
+      _bookSpellScanned = true;
       if (!(_bookSpellMap[currentPageNum] || []).length) {
         selectPage(issuePages[0]);
       } else {
@@ -1852,7 +1863,7 @@ function renderTextWithSpellMarks(text, blockIdx) {
     if (sp.start < pos) continue;
     out += esc(text.slice(pos, sp.start)).replace(/\n/g, '<br/>');
     const cls = sp.it.is_pali ? 'sc-mark sc-pali' : 'sc-mark';
-    out += `<span class="${cls}" onclick="event.stopPropagation(); openSpellPopover(event, ${sp.it.idx})">${esc(text.slice(sp.start, sp.end))}</span>`;
+    out += `<span id="scMark_${sp.it.idx}" class="${cls}" onclick="event.stopPropagation(); openSpellPopover(event, ${sp.it.idx})">${esc(text.slice(sp.start, sp.end))}</span>`;
     pos = sp.end;
   }
   out += esc(text.slice(pos)).replace(/\n/g, '<br/>');
@@ -1907,6 +1918,15 @@ async function runInlineSpellCheck() {
   } finally {
     _spellLoading = false;
     renderResult();
+  }
+}
+
+
+function focusSpellMark(idx) {
+  const el = document.getElementById('scMark_' + idx);
+  if (el) {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    openSpellPopover({ target: el }, idx);
   }
 }
 
