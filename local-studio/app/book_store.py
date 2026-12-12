@@ -15,7 +15,7 @@ import uuid
 from PIL import Image
 
 from .surya_client import OCRBlock, ocr_image_via_llama
-from .spell_checker import add_to_global_dictionary, scan_book_spelling
+from .spell_checker import add_to_global_dictionary, gemini_check_pages, load_gemini_config, save_gemini_config, scan_book_spelling
 from .myanmar_tools import (
     check_page_quality,
     detect_running_heads,
@@ -729,3 +729,34 @@ class BookManager:
                         sess["suggestions"] = [s for s in sess["suggestions"] if s.get("original") != w]
                         self._save(book_id)
         return {"ok": True, "count": len(words)}
+
+    def get_gemini_config_public(self) -> dict:
+        cfg = load_gemini_config(self.root_dir)
+        key = cfg.get("api_key") or ""
+        masked = (key[:6] + "..." + key[-4:]) if len(key) > 12 else ("***" if key else "")
+        return {"has_key": bool(key), "masked_key": masked, "model": cfg.get("model", "gemini-2.5-flash")}
+
+    def set_gemini_config(self, api_key: str, model: str) -> dict:
+        save_gemini_config(self.root_dir, api_key, model)
+        return self.get_gemini_config_public()
+
+    def ai_spellcheck_book(self, book_id: str, page_num: Optional[int] = None) -> Optional[dict]:
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return None
+            book_copy = copy.deepcopy(book)
+        res = gemini_check_pages(book_copy, self.root_dir, page_num=page_num)
+        if page_num is None:
+            with self._lock:
+                book = self._books.get(book_id)
+                if book:
+                    book["spellcheck_session"] = {
+                        "scanned": True,
+                        "engine": res.get("engine", "gemini"),
+                        "suggestions": res.get("suggestions", []),
+                        "last_page": 1,
+                        "fixed_count": 0,
+                    }
+                    self._save(book_id)
+        return res

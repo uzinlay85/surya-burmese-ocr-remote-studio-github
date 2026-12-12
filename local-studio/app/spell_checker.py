@@ -355,3 +355,198 @@ def scan_book_spelling(
                 )
 
     return {"engine": mode, "suggestions": results}
+
+
+# ---------------------------------------------------------------------------
+# Gemini API Context-Aware Burmese & Pali OCR Proofreader
+# ---------------------------------------------------------------------------
+
+_DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+
+
+def load_gemini_config(cache_root: Path) -> dict:
+    cfg_path = cache_root / "gemini_config.json"
+    if cfg_path.is_file():
+        try:
+            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return {
+                    "api_key": (data.get("api_key") or "").strip(),
+                    "model": (data.get("model") or _DEFAULT_GEMINI_MODEL).strip() or _DEFAULT_GEMINI_MODEL,
+                }
+        except Exception:
+            pass
+    return {"api_key": "", "model": _DEFAULT_GEMINI_MODEL}
+
+
+def save_gemini_config(cache_root: Path, api_key: str, model: str = _DEFAULT_GEMINI_MODEL) -> dict:
+    cfg_path = cache_root / "gemini_config.json"
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    clean_key = (api_key or "").strip()
+    clean_model = (model or _DEFAULT_GEMINI_MODEL).strip() or _DEFAULT_GEMINI_MODEL
+    # Preserve existing key if user left api_key blank while changing model
+    if not clean_key and cfg_path.is_file():
+        prev = load_gemini_config(cache_root)
+        clean_key = prev.get("api_key", "")
+    data = {"api_key": clean_key, "model": clean_model}
+    cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    return data
+
+
+def _call_gemini_json(api_key: str, model: str, prompt_text: str, timeout: float = 60.0) -> list:
+    import time
+    import urllib.error
+    import urllib.request
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    payload = {
+        "contents": [{"role": "user", "parts": [{"text": prompt_text}]}],
+        "generationConfig": {
+            "temperature": 0.1,
+            "responseMimeType": "application/json",
+        },
+    }
+    raw = json.dumps(payload).encode("utf-8")
+    last_err = None
+    for attempt in range(3):
+        req = urllib.request.Request(
+            url,
+            data=raw,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+            cands = body.get("candidates") or []
+            if not cands:
+                return []
+            parts = (cands[0].get("content") or {}).get("parts") or []
+            txt = "".join(p.get("text", "") for p in parts).strip()
+            if not txt:
+                return []
+            parsed = json.loads(txt)
+            return parsed if isinstance(parsed, list) else []
+        except urllib.error.HTTPError as e:
+            err_body = ""
+            try:
+                err_body = e.read().decode("utf-8", errors="replace")
+            except Exception:
+                pass
+            last_err = RuntimeError(f"Gemini HTTP {e.code}: {err_body[:240]}")
+            if e.code in (429, 503) and attempt < 2:
+                time.sleep(2.5 * (attempt + 1))
+                continue
+            raise last_err
+        except Exception as e:
+            last_err = e
+            if attempt < 2:
+                time.sleep(1.5)
+                continue
+            raise last_err
+    if last_err:
+        raise last_err
+    return []
+
+
+def gemini_check_pages(
+    book: dict,
+    cache_root: Path,
+    page_num: Optional[int] = None,
+    batch_size: int = 5,
+    max_pages: Optional[int] = 100,
+) -> dict:
+    """Use Gemini API to proofread Burmese + Pali/Nissaya OCR blocks in context."""
+    cfg = load_gemini_config(cache_root)
+    api_key = cfg.get("api_key", "")
+    model = cfg.get("model") or _DEFAULT_GEMINI_MODEL
+    if not api_key:
+        raise RuntimeError("Gemini API Key မထည့်ရသေးပါ။ Top bar မှ '✨ Gemini API' တွင် Key ထည့်ပါ။")
+
+    ignored_words = set(book.get("ignored_spellings") or []) | load_global_dictionary(cache_root)
+    ignored_spots = set(book.get("ignored_spell_spots") or [])
+    pages = book.get("pages", [])
+    if page_num is not None:
+        target_pages = [p for p in pages if p.get("page_num") == page_num]
+    else:
+        done_pages = [p for p in pages if p.get("status") == "done" and p.get("mode") != "skip"]
+        target_pages = done_pages[:max_pages] if max_pages else done_pages
+
+    # Build lookup of active blocks for strict validation
+    block_lookup: Dict[Tuple[int, int], str] = {}
+    batches: List[List[dict]] = []
+    cur_batch: List[dict] = []
+    for p in target_pages:
+        pnum = p.get("page_num", 0)
+        p_blocks = []
+        for bi, b in enumerate(p.get("blocks") or []):
+            if b.get("excluded"):
+                continue
+            txt = (b.get("text") or "").strip()
+            if not txt:
+                continue
+            block_lookup[(pnum, bi)] = txt
+            p_blocks.append({"block_idx": bi, "text": txt})
+        if p_blocks:
+            cur_batch.append({"page_num": pnum, "blocks": p_blocks})
+            if len(cur_batch) >= batch_size:
+                batches.append(cur_batch)
+                cur_batch = []
+    if cur_batch:
+        batches.append(cur_batch)
+
+    results: List[dict] = []
+    seen_keys = set()
+    sys_prompt = (
+        "You are an expert Burmese and Theravada Pali/Nissaya proofreader checking OCR text from a scanned Buddhist book.\n"
+        "Report ONLY genuine OCR typos, wrong characters/diacritics, broken Unicode, or clear context/grammar character errors.\n"
+        "STRICT RULES:\n"
+        "1. Do NOT modernize classical/literary Burmese spellings (e.g. ၍, ၌, ၎င်း, သတည်း, ဟူ၏, ဗျဉ်း, ညဉ့်တို့သည်).\n"
+        "2. Do NOT alter valid Pali words, Pali compounds, or Pali endings.\n"
+        "3. Every 'original' MUST be an EXACT substring of the given block's 'text'. Keep spans short (1-3 words).\n"
+        "4. Return ONLY a JSON array of objects: "
+        "[{\"page_num\": int, \"block_idx\": int, \"original\": str, \"suggested\": str, \"reason\": str}]. "
+        "If there are no genuine errors, return [].\n\nDATA:\n"
+    )
+
+    for batch in batches:
+        prompt = sys_prompt + json.dumps(batch, ensure_ascii=False)
+        items = _call_gemini_json(api_key, model, prompt)
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            try:
+                pnum = int(it.get("page_num"))
+                bidx = int(it.get("block_idx"))
+            except Exception:
+                continue
+            orig = (it.get("original") or "").strip()
+            sugg = (it.get("suggested") or "").strip()
+            reason = (it.get("reason") or "").strip()
+            if not orig or not sugg or orig == sugg:
+                continue
+            blk_txt = block_lookup.get((pnum, bidx))
+            if not blk_txt or orig not in blk_txt:
+                continue
+            if orig in ignored_words or f"{pnum}:{bidx}:{orig}" in ignored_spots:
+                continue
+            k = (pnum, bidx, orig)
+            if k in seen_keys:
+                continue
+            seen_keys.add(k)
+            idx = blk_txt.find(orig)
+            lo = max(0, idx - 18) if idx >= 0 else 0
+            hi = min(len(blk_txt), idx + len(orig) + 18) if idx >= 0 else min(len(blk_txt), 40)
+            results.append(
+                {
+                    "page_num": pnum,
+                    "block_idx": bidx,
+                    "original": orig,
+                    "suggested": sugg,
+                    "context": blk_txt[lo:hi].replace("\n", " "),
+                    "is_pali": _is_likely_pali(orig),
+                    "reason": reason,
+                }
+            )
+
+    return {"engine": f"gemini:{model}", "suggestions": results}

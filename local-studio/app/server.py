@@ -95,6 +95,10 @@ def make_handler(manager: BookManager):
                 self._send_json({"workers": manager.get_remote_workers(), "concurrency": manager.get_concurrency()})
                 return
 
+            if path == "/api/gemini/config":
+                self._send_json(manager.get_gemini_config_public())
+                return
+
             if path == "/api/books":
                 self._send_json({"books": manager.list_books()})
                 return
@@ -205,6 +209,12 @@ def make_handler(manager: BookManager):
             if path == "/api/spellcheck/global-ignore":
                 body = self._read_json_body()
                 res = manager.add_global_spell_word(body.get("word", ""), book_id=body.get("book_id"))
+                self._send_json(res)
+                return
+
+            if path == "/api/gemini/config":
+                body = self._read_json_body()
+                res = manager.set_gemini_config(body.get("api_key", ""), body.get("model", "gemini-2.5-flash"))
                 self._send_json(res)
                 return
 
@@ -320,6 +330,18 @@ def make_handler(manager: BookManager):
                     self._send_json(res or {"error": "Not found"}, status=200 if res else 404)
                     return
 
+                if action == "ai-spellcheck":
+                    body = self._read_json_body()
+                    pnum = body.get("page_num")
+                    if pnum is not None:
+                        pnum = int(pnum)
+                    try:
+                        res = manager.ai_spellcheck_book(book_id, page_num=pnum)
+                    except Exception as exc:
+                        self._send_json({"error": str(exc)}, status=400)
+                        return
+                    self._send_json(res or {"error": "Not found"}, status=200 if res is not None else 404)
+                    return
                 if action == "spellcheck":
                     body = self._read_json_body()
                     pnum = body.get("page_num")

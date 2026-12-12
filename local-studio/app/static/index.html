@@ -268,6 +268,7 @@
   <button class="btn" id="btnUndo" style="display:none;" title="Undo (Ctrl+Z)" onclick="undoAction()">↶ Undo</button>
   <button class="btn" id="btnRedo" style="display:none;" title="Redo (Ctrl+Shift+Z)" onclick="redoAction()">↷ Redo</button>
   <button class="btn" id="btnModels" onclick="openModelsModal()">Colab GPU URL</button>
+  <button class="btn" id="btnGemini" onclick="openGeminiModal()" title="Gemini API Key ဖြင့် စာလုံးပေါင်းစစ်ဆေးရန်">✨ Gemini API</button>
   <button class="btn" id="btnPause" style="display:none;">Pause</button>
   <div class="dropdown" id="exportWrap" style="display:none;">
     <button class="btn btn-primary" id="btnExport">Export ▾</button>
@@ -599,7 +600,7 @@ function showWorkspace(yes) {
 
 let _pollBusy = false;
 function _isAnyModalOpen() {
-  return ['exportModal', 'runningHeadsModal', 'modelsModal', 'findReplaceModal', 'spellCheckModal'].some(id => {
+  return ['exportModal', 'runningHeadsModal', 'modelsModal', 'findReplaceModal', 'spellCheckModal', 'geminiModal'].some(id => {
     const el = document.getElementById(id);
     return el && el.style.display === 'flex';
   });
@@ -908,6 +909,8 @@ function renderResult() {
         ${navBtns}
         <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="runInlineSpellCheck()">Scan Page</button>
         <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="runWholeBookSpellCheck()">Scan Whole Book</button>
+        <button class="btn" style="padding:3px 8px;font-size:11px;border-color:#7c3aed;color:#6d28d9;font-weight:600;" onclick="runAiSpellCheck(false)" title="လက်ရှိစာမျက်နှာကို Gemini API ဖြင့် စစ်ဆေးရန်">✨ AI Page</button>
+        <button class="btn" style="padding:3px 8px;font-size:11px;border-color:#7c3aed;color:#6d28d9;font-weight:600;" onclick="runAiSpellCheck(true)" title="စာအုပ်တစ်အုပ်လုံး (ပထမ ၁၀၀ မျက်နှာအထိ) Gemini API ဖြင့် စစ်ဆေးရန်">✨ AI Book</button>
         <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="stopInlineSpellCheck()">Exit</button>
       </div>
       ${cnt ? `<div style="width:100%;display:flex;flex-wrap:wrap;gap:5px;padding-top:4px;border-top:1px dashed #cbd5e1;">` + _spellSuggestions.map((s, idx) => `<button type="button" class="sc-chip" onclick="focusSpellMark(${idx})"><b>B${(s.block_idx||0)+1}:</b> <span style="text-decoration:line-through;">${esc(s.original)}</span> → <span style="color:#15803d;font-weight:700;">${esc(s.suggested)}</span></button>`).join('') + `</div>` : ''}
@@ -2059,6 +2062,7 @@ function openSpellPopover(ev, idx) {
       <span style="font-weight:600;color:#b91c1c;">${esc(s.original)} ${paliBadge}</span>
       <button type="button" style="border:none;background:none;cursor:pointer;font-size:14px;color:#64748b;" onclick="closeSpellPopover()">✕</button>
     </div>
+    ${s.reason ? `<div style="font-size:11px;color:#6d28d9;background:#f5f3ff;border-radius:5px;padding:4px 6px;margin-bottom:6px;">✨ ${esc(s.reason)}</div>` : ''}
     <div style="display:flex;gap:5px;margin-bottom:6px;">
       <button type="button" class="btn btn-primary" style="flex:1;justify-content:center;font-size:12px;" onclick="acceptSpellSuggestion(${idx})">ဒီနေရာ → ${esc(s.suggested)}</button>
       <button type="button" class="btn" style="padding:4px 8px;font-size:11.5px;border-color:#2563eb;color:#1d4ed8;font-weight:600;" onclick="acceptSpellAllBook(${idx})" title="ဤစကားလုံးကို စာအုပ်တစ်အုပ်လုံးတွင် ပြင်ရန်">တစ်အုပ်လုံး</button>
@@ -2293,6 +2297,106 @@ document.addEventListener('keydown', (e) => {
     if (ws && ws.style.display !== 'none') { e.preventDefault(); togglePane('right'); }
   }
 });
+
+
+async function refreshGeminiStatus() {
+  try {
+    const cfg = await api('/api/gemini/config');
+    const btn = document.getElementById('btnGemini');
+    if (btn) {
+      btn.textContent = cfg.has_key ? '✨ Gemini ✓' : '✨ Gemini API';
+      btn.style.borderColor = cfg.has_key ? '#16a34a' : '';
+      btn.style.color = cfg.has_key ? '#15803d' : '';
+    }
+    const status = document.getElementById('geminiKeyStatus');
+    if (status) {
+      status.textContent = cfg.has_key ? `Saved Key: ${cfg.masked_key}` : 'No API Key saved yet.';
+    }
+    const sel = document.getElementById('geminiModelSelect');
+    if (sel && cfg.model) sel.value = cfg.model;
+  } catch (e) {}
+}
+
+function openGeminiModal() {
+  const m = document.getElementById('geminiModal');
+  if (m) m.style.display = 'flex';
+  refreshGeminiStatus();
+}
+function closeGeminiModal() {
+  const m = document.getElementById('geminiModal');
+  if (m) m.style.display = 'none';
+}
+async function saveGeminiModal() {
+  const key = (document.getElementById('geminiApiKeyInput') || {}).value || '';
+  const model = (document.getElementById('geminiModelSelect') || {}).value || 'gemini-2.5-flash';
+  const res = await api('/api/gemini/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ api_key: key.trim(), model }),
+  });
+  if (document.getElementById('geminiApiKeyInput')) document.getElementById('geminiApiKeyInput').value = '';
+  await refreshGeminiStatus();
+  closeGeminiModal();
+  showToast(res.has_key ? `✓ Gemini API (${res.model}) သိမ်းဆည်းပြီးပါပြီ` : 'Gemini config updated');
+}
+
+async function runAiSpellCheck(wholeBook) {
+  if (!currentBook) return;
+  closeSpellPopover();
+  _spellLoading = true;
+  _spellSuggestions = [];
+  if (wholeBook) {
+    _bookSpellMap = {};
+    _bookSpellScanned = false;
+  }
+  renderResult();
+  try {
+    const res = await api(`/api/books/${currentBook.id}/ai-spellcheck`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ page_num: wholeBook ? null : currentPageNum }),
+    });
+    if (res.error) {
+      showToast(res.error, 4000);
+      if (String(res.error).includes('API Key')) openGeminiModal();
+      return;
+    }
+    _spellEngine = res.engine || 'gemini';
+    const items = res.suggestions || [];
+    if (wholeBook) {
+      _spellFixedCount = 0;
+      for (const s of items) {
+        const pn = s.page_num;
+        if (!_bookSpellMap[pn]) _bookSpellMap[pn] = [];
+        _bookSpellMap[pn].push(s);
+      }
+      _bookSpellScanned = true;
+      const issuePages = getIssuePages();
+      if (!issuePages.length) {
+        _spellSuggestions = [];
+        showToast('✓ AI စစ်ဆေးမှုအရ စာလုံးပေါင်း အမှားမတွေ့ပါ', 3500);
+      } else {
+        if (!(_bookSpellMap[currentPageNum] || []).length) selectPage(issuePages[0]);
+        else _spellSuggestions = _bookSpellMap[currentPageNum] || [];
+        updateSpellBtnBadge();
+        saveSpellLastPage(currentPageNum);
+        showToast(`✨ Gemini AI: စာမျက်နှာ ${issuePages.length} ခုတွင် ${items.length} ခု တွေ့ရှိသည်`, 3500);
+      }
+    } else {
+      _spellSuggestions = items;
+      if (_bookSpellScanned) _bookSpellMap[currentPageNum] = items;
+      updateSpellBtnBadge();
+      showToast(items.length ? `✨ Gemini AI: ${items.length} ခု တွေ့ရှိသည်` : '✓ AI: ဤစာမျက်နှာတွင် အမှားမတွေ့ပါ');
+    }
+  } catch (err) {
+    showToast('AI Spell Check Error: ' + (err.message || err), 4000);
+  } finally {
+    _spellLoading = false;
+    renderResult();
+  }
+}
+
+document.addEventListener('DOMContentLoaded', refreshGeminiStatus);
 
 </script>
 
@@ -2640,6 +2744,35 @@ async function applySelectedRunningHeads() {
     <div style="display:flex;justify-content:flex-end;gap:8px;">
       <button class="btn" onclick="closeSpellCheckModal()">Cancel</button>
       <button id="scApplyBtn" class="btn btn-primary" onclick="applySpellCheckChanges()" disabled>Apply Selected Changes</button>
+    </div>
+  </div>
+</div>
+
+
+<div id="geminiModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:68;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:12px;width:480px;max-width:94vw;padding:20px 22px;box-shadow:0 16px 40px rgba(0,0,0,.22);">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <h3 style="margin:0;font-size:16px;">✨ Gemini API — Context Spell Check</h3>
+      <button class="btn" onclick="closeGeminiModal()">Close</button>
+    </div>
+    <p style="font-size:12px;color:#475569;margin:0 0 12px;line-height:1.5;">
+      Google AI Studio (<b>aistudio.google.com</b>) မှ Gemini API Key ကို ထည့်ထားပါက မြန်မာ + ပါဠိ + နိဿယ ဝါကျအဆက်အစပ်အတိုင်း တိကျစွာ စစ်ဆေးပေးပါမည်။ (Key ကို သင့်စက်ထဲတွင်သာ သိမ်းဆည်းပါမည်။)
+    </p>
+    <div style="margin-bottom:10px;">
+      <div id="geminiKeyStatus" style="font-size:11.5px;color:#0f766e;font-weight:600;margin-bottom:5px;"></div>
+      <input id="geminiApiKeyInput" type="password" placeholder="AIzaSy... (အသစ်ထည့်ရန် သို့မဟုတ် ပြောင်းရန်)" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;">
+    </div>
+    <div style="margin-bottom:14px;">
+      <label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">Model</label>
+      <select id="geminiModelSelect" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;">
+        <option value="gemini-2.5-flash">gemini-2.5-flash (Recommended — Fast &amp; Accurate)</option>
+        <option value="gemini-2.5-pro">gemini-2.5-pro (Deepest Pali/Burmese Reasoning)</option>
+        <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+      </select>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button class="btn" onclick="closeGeminiModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="saveGeminiModal()">Save</button>
     </div>
   </div>
 </div>
