@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 import subprocess
 import sys
 import threading
@@ -721,7 +722,9 @@ def gemini_check_pages(
             orig = (it.get("original") or "").strip()
             sugg = (it.get("suggested") or "").strip()
             reason = (it.get("reason") or "").strip()
-            if not orig or not sugg or orig == sugg:
+            norm_orig = re.sub(r"[\u200b-\u200d\ufeff\s]+", "", unicodedata.normalize("NFC", orig))
+            norm_sugg = re.sub(r"[\u200b-\u200d\ufeff\s]+", "", unicodedata.normalize("NFC", sugg))
+            if not orig or not sugg or orig == sugg or norm_orig == norm_sugg:
                 continue
             blk_txt = block_lookup.get((pnum, bidx))
             if not blk_txt or orig not in blk_txt:

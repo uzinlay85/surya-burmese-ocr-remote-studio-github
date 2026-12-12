@@ -130,6 +130,8 @@
   .b-wait { background: var(--gray-bg); color: var(--gray-fg); }
   .b-err { background: var(--danger-bg); color: var(--danger-fg); }
   .b-verified { background: #e0f2fe; color: #0369a1; }
+  .b-ai { background: #f5f3ff; color: #6d28d9; }
+  .b-ai-ok { background: #dcfce7; color: #166534; }
   .sc-mark.sc-active { outline: 2px solid #2563eb; background: #dbeafe; }
 
   /* Col 2: PDF Viewer with bbox overlays */
@@ -327,6 +329,7 @@
       <button class="pill" data-filter="check" onclick="setFilter('check')">Check <span id="cntCheck">0</span></button>
       <button class="pill" data-filter="edited" onclick="setFilter('edited')">Edited <span id="cntEdited">0</span></button>
       <button class="pill" data-filter="verified" onclick="setFilter('verified')">Verified <span id="cntVerified">0</span></button>
+      <button class="pill" data-filter="ai_review" onclick="setFilter('ai_review')" title="AI စစ်ဆေးပြီး အကြံပြုချက် ကျန်ရှိနေသော စာမျက်နှာများ">✨ AI <span id="cntAiReview">0</span></button>
     </div>
     <div id="startPageBar" style="display:flex;align-items:center;gap:4px;padding:6px 8px;border-bottom:1px solid var(--border);background:#f8fafc;font-size:11px;flex-wrap:wrap;">
       <span style="color:var(--muted);font-weight:600;" title="စာအုပ်စာမျက်နှာ စတင်မည့် PDF စာမျက်နှာ">Start:</span>
@@ -698,8 +701,9 @@ function renderHeader() {
 
 let _lastListKey = '';
 function _pageBadgeAndSub(p) {
-  const bClass = p.verified ? 'b-verified' : p.status === 'done' ? 'b-done' : p.status === 'reading' ? 'b-reading' : p.status === 'error' ? 'b-err' : 'b-wait';
-  const bLabel = p.verified ? '✓ Verified' : p.status === 'done' ? 'Done' : p.status === 'reading' ? 'Reading…' : p.status === 'error' ? 'Error' : 'Not read';
+  const aiPending = (!p.verified && Array.isArray(p.ai_suggestions)) ? p.ai_suggestions.length : 0;
+  const bClass = p.verified ? 'b-verified' : aiPending > 0 ? 'b-ai' : (p.ai_checked && p.status === 'done') ? 'b-ai-ok' : p.status === 'done' ? 'b-done' : p.status === 'reading' ? 'b-reading' : p.status === 'error' ? 'b-err' : 'b-wait';
+  const bLabel = p.verified ? '✓ Verified' : aiPending > 0 ? `✨ AI ${aiPending}` : (p.ai_checked && p.status === 'done') ? '✨ AI ✓' : p.status === 'done' ? 'Done' : p.status === 'reading' ? 'Reading…' : p.status === 'error' ? 'Error' : 'Not read';
   const leftOut = (p.blocks || []).filter(b => b.excluded).length;
   const a = getBookStartAnchor();
   const bp = pdfPageToBookPage(p.page_num);
@@ -729,6 +733,8 @@ function renderPageList() {
   document.getElementById('cntEdited').textContent = pages.filter(p => p.edited).length;
   const vEl = document.getElementById('cntVerified');
   if (vEl) vEl.textContent = pages.filter(p => p.verified).length;
+  const aiEl = document.getElementById('cntAiReview');
+  if (aiEl) aiEl.textContent = pages.filter(p => !p.verified && (p.ai_suggestions || []).length > 0).length;
   if (pageFilter === 'contents') {
     const el = document.getElementById('pageList');
     const cKey = 'contents|' + headingEntries.map(h => h.page_num + ':' + h.block_idx + ':' + h.kind + ':' + h.text.slice(0,15)).join('|');
@@ -756,6 +762,7 @@ function renderPageList() {
     if (pageFilter === 'check') return p.needs_check || p.status === 'error';
     if (pageFilter === 'edited') return p.edited;
     if (pageFilter === 'verified') return !!p.verified;
+    if (pageFilter === 'ai_review') return !p.verified && (p.ai_suggestions || []).length > 0;
     return true;
   });
 
@@ -791,7 +798,7 @@ function renderPageList() {
     }
     const { bClass, bLabel, sub } = _pageBadgeAndSub(p);
     const badge = card.querySelector('.badge');
-    if (badge && badge.textContent !== bLabel) {
+    if (badge && (badge.textContent !== bLabel || badge.className !== `badge ${bClass}`)) {
       badge.className = `badge ${bClass}`;
       badge.textContent = bLabel;
     }
@@ -821,14 +828,29 @@ function selectPage(num) {
   currentPageNum = num;
   selectedBlockIdx = null;
   saveBookLastPage(num);
-  if (spellCheckActive && _bookSpellScanned) {
-    _spellSuggestions = _bookSpellMap[currentPageNum] || [];
-    _spellLastPage = currentPageNum;
-    saveSpellLastPage(currentPageNum);
+  if (spellCheckActive) {
+    const pObj = getPage();
+    if (_spellMode === 'ai') {
+      if (pObj && pObj.ai_checked) {
+        _spellSuggestions = (pObj.ai_suggestions || []).slice();
+        _spellEngine = pObj.ai_engine || _spellEngine || '✨ Gemini AI';
+        if (_bookSpellScanned) _bookSpellMap[currentPageNum] = _spellSuggestions;
+      } else {
+        _spellSuggestions = _bookSpellScanned ? (_bookSpellMap[currentPageNum] || []) : [];
+      }
+      if (_bookSpellScanned) {
+        _spellLastPage = currentPageNum;
+        saveSpellLastPage(currentPageNum);
+      }
+    } else if (_bookSpellScanned) {
+      _spellSuggestions = _bookSpellMap[currentPageNum] || [];
+      _spellLastPage = currentPageNum;
+      saveSpellLastPage(currentPageNum);
+    }
   }
   renderPageList();
   renderCurrentPage();
-  if (spellCheckActive && !_bookSpellScanned) {
+  if (spellCheckActive && !_bookSpellScanned && _spellMode !== 'ai') {
     runInlineSpellCheck();
   }
 }
@@ -1083,12 +1105,17 @@ function renderResult() {
         : `<span style="color:#15803d;font-weight:600;font-size:11.5px;">(စစ်ပြီး ${_bookSpellCheckedPages}/${totalBookP} ✓${fixedTxt})</span>`;
       navBtns = `<span class="sc-grp"><button class="btn" style="padding:3px 7px;font-size:11px;" onclick="jumpIssuePage(-1)" title="အမှားရှိသော ရှေ့စာမျက်နှာ">◀ Prev</button><button class="btn btn-primary" style="padding:3px 7px;font-size:11px;" onclick="jumpIssuePage(1)" title="အမှားရှိသော နောက်စာမျက်နှာ (Shortcut: N)">Next ▶</button></span>`;
     }
+    const aiStateBadge = (_spellMode === 'ai' && !_spellLoading && page && page.ai_checked)
+      ? (page.verified
+          ? '<span class="badge b-verified">✓ Verified</span>'
+          : '<span class="badge b-ai-ok">✨ AI Checked</span>')
+      : '';
     const msg = _spellLoading
       ? 'စာလုံးပေါင်း စစ်ဆေးနေပါသည်…'
-      : (cnt ? `ဤစာမျက်နှာ: <b>${cnt}</b> ခု` : '<span style="color:#15803d;font-weight:600;">✓ ဤစာမျက်နှာ ရှင်းလင်းသည်</span>');
+      : (cnt ? `ဤစာမျက်နှာ: <b>${cnt}</b> ခု` : (_spellMode === 'ai' && page && !page.ai_checked ? '<span style="color:#64748b;">Check Page နှိပ်၍ AI ဖြင့် စစ်ဆေးပါ</span>' : '<span style="color:#15803d;font-weight:600;">✓ ဤစာမျက်နှာ ရှင်းလင်းသည်</span>'));
     scBarHtml = `<div class="sc-bar">
       <div class="sc-row-top">
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${engBadge}<span>${msg}</span>${wholeInfo}</div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${engBadge}${aiStateBadge}<span>${msg}</span>${wholeInfo}</div>
         <button class="btn" style="padding:2px 8px;font-size:11px;color:#64748b;flex-shrink:0;" onclick="stopInlineSpellCheck()" title="Spell Check ပိတ်ရန်">✕ Exit</button>
       </div>
       <div class="sc-row-acts">
@@ -1102,6 +1129,7 @@ function renderResult() {
         </span>
         <span class="sc-grp">
           <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="runActiveSpellCheck(false, false)" title="လက်ရှိစာမျက်နှာ ၁ ခုတည်း စစ်ရန်">Check Page</button>
+          ${(_spellMode === 'ai' && page && page.ai_checked) ? `<button class="btn" style="padding:3px 8px;font-size:11px;border-color:#6d28d9;color:#6d28d9;" onclick="runAiSpellCheck(false, false, true)" title="လက်ရှိစာမျက်နှာကို AI ဖြင့် အသစ်ပြန်စစ်ရန်">↻ Recheck Page</button>` : ''}
           <button class="btn" style="padding:3px 8px;font-size:11px;" onclick="runActiveSpellCheck(true, false)" title="စာအုပ်တစ်အုပ်လုံး စစ်ရန်">Check Book</button>
           <button class="btn" style="padding:3px 8px;font-size:11px;border-color:#0f766e;color:#0f766e;font-weight:600;" onclick="runActiveSpellCheck(true, true)" title="ပြင်ပြီး/စစ်ပြီးသား စာမျက်နှာများကို ချန်လှပ်ပြီး ကျန်စာမျက်နှာများကို ပြန်စစ်ရန်">Recheck</button>
         </span>
@@ -1547,6 +1575,12 @@ async function verifyAndNextPage() {
     });
     page.verified = true;
     page.needs_check = false;
+    page.ai_suggestions = [];
+    if (_bookSpellScanned) {
+      delete _bookSpellMap[page.page_num];
+      if (_spellMode === 'ai') _spellSuggestions = [];
+      updateSpellBtnBadge();
+    }
     _lastListKey = '';
     if (currentPageNum < (currentBook.pages || []).length) {
       selectPage(currentPageNum + 1);
@@ -2066,9 +2100,44 @@ let _spellEngine = '';
 let _activePopoverIdx = null;
 
 let _spellMode = localStorage.getItem('studio_spell_mode') || 'local';
+function hydrateAiSpellMapFromBook() {
+  if (!currentBook || !currentBook.pages) return false;
+  let hasAny = false;
+  const map = {};
+  let checkedCount = 0;
+  let eng = '';
+  for (const p of currentBook.pages) {
+    if (p.ai_checked) {
+      hasAny = true;
+      checkedCount++;
+      if (!eng && p.ai_engine) eng = p.ai_engine;
+      if (!p.verified && (p.ai_suggestions || []).length > 0) {
+        map[p.page_num] = p.ai_suggestions.slice();
+      }
+    }
+  }
+  if (hasAny) {
+    _bookSpellMap = map;
+    _bookSpellScanned = true;
+    _bookSpellCheckedPages = checkedCount;
+    if (eng) _spellEngine = eng;
+  }
+  return hasAny;
+}
 function setSpellMode(m) {
   _spellMode = (m === 'ai' || m === 'saturngod') ? m : 'local';
   localStorage.setItem('studio_spell_mode', _spellMode);
+  if (_spellMode === 'ai' && currentBook) {
+    const pObj = getPage();
+    if (pObj && pObj.ai_checked) {
+      _spellSuggestions = (pObj.ai_suggestions || []).slice();
+      _spellEngine = pObj.ai_engine || '✨ Gemini AI';
+    } else {
+      _spellSuggestions = [];
+    }
+    hydrateAiSpellMapFromBook();
+    updateSpellBtnBadge();
+  }
   renderResult();
 }
 function getEffectiveLocalEngines() {
@@ -2129,6 +2198,8 @@ function syncSpellSessionFromBook() {
       if (!_bookSpellMap[pn]) _bookSpellMap[pn] = [];
       _bookSpellMap[pn].push(s);
     }
+  } else if (_spellMode === 'ai') {
+    hydrateAiSpellMapFromBook();
   }
   updateSpellBtnBadge();
 }
@@ -2256,6 +2327,23 @@ async function startInlineSpellCheck() {
   if (btn) btn.classList.add('active');
   if (resultTab !== 'read') {
     await setResultTab('read');
+  }
+  if (_spellMode === 'ai') {
+    const pObj = getPage();
+    if (pObj && pObj.ai_checked) {
+      _spellSuggestions = (pObj.ai_suggestions || []).slice();
+      _spellEngine = pObj.ai_engine || '✨ Gemini AI';
+      hydrateAiSpellMapFromBook();
+      updateSpellBtnBadge();
+      renderResult();
+      return;
+    }
+    if (hydrateAiSpellMapFromBook()) {
+      _spellSuggestions = _bookSpellMap[currentPageNum] || [];
+      updateSpellBtnBadge();
+      renderResult();
+      return;
+    }
   }
   if (_bookSpellScanned) {
     const issuePages = getIssuePages();
@@ -2392,6 +2480,9 @@ async function _applySingleSpellItem(idx, replacement) {
     }
     _spellSuggestions.splice(idx, 1);
     _spellFixedCount += 1;
+    if (curPage && Array.isArray(curPage.ai_suggestions)) {
+      curPage.ai_suggestions = curPage.ai_suggestions.filter(x => !(x.block_idx === s.block_idx && x.original === s.original));
+    }
     if (_bookSpellScanned) _bookSpellMap[currentPageNum] = _spellSuggestions;
     updateSpellBtnBadge();
     closeSpellPopover();
@@ -2417,8 +2508,13 @@ function applyCustomSpell(idx) {
 async function ignoreSpellSuggestion(idx) {
   const s = _spellSuggestions[idx];
   _spellSuggestions.splice(idx, 1);
+  const _curP = getPage();
+  if (s && _curP && Array.isArray(_curP.ai_suggestions)) {
+    _curP.ai_suggestions = _curP.ai_suggestions.filter(x => !(x.block_idx === s.block_idx && x.original === s.original));
+  }
   if (_bookSpellScanned) _bookSpellMap[currentPageNum] = _spellSuggestions;
   closeSpellPopover();
+  renderPageList();
   renderResult();
   if (s && currentBook) {
     try {
@@ -2452,6 +2548,13 @@ async function ignoreSpellGlobal(idx) {
 
 function _removeWordFromSpellMaps(originalWord) {
   _spellSuggestions = _spellSuggestions.filter(item => item.original !== originalWord);
+  if (currentBook && Array.isArray(currentBook.pages)) {
+    for (const p of currentBook.pages) {
+      if (Array.isArray(p.ai_suggestions)) {
+        p.ai_suggestions = p.ai_suggestions.filter(item => item.original !== originalWord);
+      }
+    }
+  }
   if (_bookSpellScanned) {
     for (const pKey of Object.keys(_bookSpellMap)) {
       _bookSpellMap[pKey] = (_bookSpellMap[pKey] || []).filter(item => item.original !== originalWord);
@@ -2826,7 +2929,7 @@ async function saveGeminiModal() {
   showToast(res.has_key ? `✓ Gemini API (${res.model}) သိမ်းဆည်းပြီးပါပြီ` : 'Gemini config updated');
 }
 
-async function runAiSpellCheck(wholeBook, skipChecked = false) {
+async function runAiSpellCheck(wholeBook, skipChecked = false, force = false) {
   if (!currentBook) return;
   closeSpellPopover();
   _spellLoading = true;
@@ -2841,7 +2944,7 @@ async function runAiSpellCheck(wholeBook, skipChecked = false) {
     const res = await api(`/api/books/${currentBook.id}/ai-spellcheck`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ page_num: wholeBook ? null : currentPageNum, skip_checked: !!skipChecked }),
+      body: JSON.stringify({ page_num: wholeBook ? null : currentPageNum, skip_checked: !!skipChecked, force: !!force }),
     });
     if (res.error) {
       showToast(res.error, 4000);
@@ -2860,9 +2963,19 @@ async function runAiSpellCheck(wholeBook, skipChecked = false) {
       }
       _bookSpellScanned = true;
       _bookSpellCheckedPages = res.checked_count != null ? res.checked_count : ((res.checked_pages || []).length || _bookSpellCheckedPages);
+      const checkedSet = new Set(res.checked_pages || []);
+      for (const p of (currentBook.pages || [])) {
+        if (checkedSet.has(p.page_num)) {
+          p.ai_checked = true;
+          p.ai_engine = _spellEngine;
+          p.ai_suggestions = (_bookSpellMap[p.page_num] || []).slice();
+        }
+      }
+      renderPageList();
       const issuePages = getIssuePages();
       if (!issuePages.length) {
         _spellSuggestions = [];
+        updateSpellBtnBadge();
         showToast('✓ AI စစ်ဆေးမှုအရ စာလုံးပေါင်း အမှားမတွေ့ပါ', 3500);
       } else {
         if (!(_bookSpellMap[currentPageNum] || []).length) selectPage(issuePages[0]);
@@ -2873,9 +2986,18 @@ async function runAiSpellCheck(wholeBook, skipChecked = false) {
       }
     } else {
       _spellSuggestions = items;
+      const curP = getPage();
+      if (curP) {
+        curP.ai_checked = true;
+        curP.ai_engine = _spellEngine;
+        curP.ai_suggestions = items.slice();
+        if (force && curP.verified && items.length > 0) curP.verified = false;
+      }
       if (_bookSpellScanned) _bookSpellMap[currentPageNum] = items;
       updateSpellBtnBadge();
-      showToast(items.length ? `✨ Gemini AI: ${items.length} ခု တွေ့ရှိသည်` : '✓ AI: ဤစာမျက်နှာတွင် အမှားမတွေ့ပါ');
+      renderPageList();
+      const cacheNote = res.cached ? ' (Saved Cache)' : '';
+      showToast(items.length ? `✨ Gemini AI${cacheNote}: ${items.length} ခု တွေ့ရှိသည်` : `✓ AI${cacheNote}: ဤစာမျက်နှာတွင် အမှားမတွေ့ပါ`);
     }
   } catch (err) {
     showToast('AI Spell Check Error: ' + (err.message || err), 4000);

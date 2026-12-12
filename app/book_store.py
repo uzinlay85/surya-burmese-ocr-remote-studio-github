@@ -554,6 +554,10 @@ class BookManager:
             page["status"] = "not_read"
             page["retry_count"] = page.get("retry_count", 0) + 1
             page["error"] = ""
+            page["verified"] = False
+            page["ai_checked"] = False
+            page["ai_suggestions"] = []
+            page["ai_engine"] = ""
             self._save(book_id)
         self.start_worker(book_id)
         return self.get_book(book_id)
@@ -590,11 +594,18 @@ class BookManager:
                 page["verified"] = bool(patch["verified"])
                 if page["verified"]:
                     page["needs_check"] = False
+                    page["ai_suggestions"] = []
+                    sess = book.get("spellcheck_session")
+                    if sess and isinstance(sess.get("suggestions"), list):
+                        sess["suggestions"] = [s for s in sess["suggestions"] if s.get("page_num") != page_num]
             if patch.get("undo"):
                 if page.get("original_blocks"):
                     page["blocks"] = copy.deepcopy(page["original_blocks"])
                     page["edited"] = False
                     page["verified"] = False
+                    page["ai_checked"] = False
+                    page["ai_suggestions"] = []
+                    page["ai_engine"] = ""
             self._save(book_id)
         return self.get_book(book_id)
 
@@ -799,6 +810,9 @@ class BookManager:
                 return None
             res = global_find_replace(book, find_text, replace_text, preview_only=preview_only)
             if not preview_only and res.get("replaced"):
+                for p in book.get("pages", []):
+                    if isinstance(p.get("ai_suggestions"), list):
+                        p["ai_suggestions"] = [s for s in p["ai_suggestions"] if s.get("original") != find_text]
                 sess = book.get("spellcheck_session")
                 if sess and isinstance(sess.get("suggestions"), list):
                     before = len(sess["suggestions"])
@@ -808,11 +822,26 @@ class BookManager:
                 self._save(book_id)
             return res
 
-    def _build_skip_pages(self, book: dict) -> set:
-        skip = {p.get("page_num") for p in book.get("pages", []) if p.get("edited")}
-        sess = book.get("spellcheck_session") or {}
-        for pnum in (sess.get("checked_pages") or []):
-            skip.add(pnum)
+    def _build_skip_pages(self, book: dict, for_ai: bool = False, skip_checked: bool = True) -> set:
+        skip = {p.get("page_num") for p in book.get("pages", []) if p.get("verified")}
+        if for_ai:
+            for p in book.get("pages", []):
+                if p.get("ai_checked"):
+                    skip.add(p.get("page_num"))
+                if skip_checked and p.get("edited"):
+                    skip.add(p.get("page_num"))
+            if skip_checked:
+                sess = book.get("spellcheck_session") or {}
+                if str(sess.get("engine") or "").startswith("gemini"):
+                    for pnum in (sess.get("checked_pages") or []):
+                        skip.add(pnum)
+        else:
+            for p in book.get("pages", []):
+                if p.get("edited"):
+                    skip.add(p.get("page_num"))
+            sess = book.get("spellcheck_session") or {}
+            for pnum in (sess.get("checked_pages") or []):
+                skip.add(pnum)
         return {p for p in skip if p is not None}
 
     def _save_book_spell_session(self, book_id: str, res: dict, skip_checked: bool) -> dict:
@@ -934,6 +963,13 @@ class BookManager:
                     applied_keys.add((pnum, bidx, orig))
                     last_p = pnum
             if applied:
+                for pnum in touched_pages:
+                    p = pages_by_num.get(pnum)
+                    if p and isinstance(p.get("ai_suggestions"), list):
+                        p["ai_suggestions"] = [
+                            s for s in p["ai_suggestions"]
+                            if (s.get("page_num"), s.get("block_idx"), s.get("original")) not in applied_keys
+                        ]
                 sess = book.get("spellcheck_session")
                 if sess and isinstance(sess.get("suggestions"), list):
                     sess["suggestions"] = [
@@ -962,6 +998,16 @@ class BookManager:
                     lst = book.setdefault("ignored_spell_spots", [])
                     if spot not in lst:
                         lst.append(spot)
+                for p in book.get("pages", []):
+                    if not isinstance(p.get("ai_suggestions"), list):
+                        continue
+                    if whole_book:
+                        p["ai_suggestions"] = [s for s in p["ai_suggestions"] if s.get("original") != w]
+                    elif page_num is not None and block_idx is not None and p.get("page_num") == int(page_num):
+                        p["ai_suggestions"] = [
+                            s for s in p["ai_suggestions"]
+                            if not (s.get("block_idx") == int(block_idx) and s.get("original") == w)
+                        ]
                 sess = book.get("spellcheck_session")
                 if sess and isinstance(sess.get("suggestions"), list):
                     if whole_book:
@@ -998,10 +1044,13 @@ class BookManager:
             with self._lock:
                 book = self._books.get(book_id)
                 if book:
+                    for p in book.get("pages", []):
+                        if isinstance(p.get("ai_suggestions"), list):
+                            p["ai_suggestions"] = [s for s in p["ai_suggestions"] if s.get("original") != w]
                     sess = book.get("spellcheck_session")
                     if sess and isinstance(sess.get("suggestions"), list):
                         sess["suggestions"] = [s for s in sess["suggestions"] if s.get("original") != w]
-                        self._save(book_id)
+                    self._save(book_id)
         return {"ok": True, "count": len(words)}
 
     def get_gemini_config_public(self) -> dict:
@@ -1014,17 +1063,80 @@ class BookManager:
         save_gemini_config(self.root_dir, api_key, model, clear=clear)
         return self.get_gemini_config_public()
 
-    def ai_spellcheck_book(self, book_id: str, page_num: Optional[int] = None, skip_checked: bool = False) -> Optional[dict]:
+    def ai_spellcheck_book(self, book_id: str, page_num: Optional[int] = None, skip_checked: bool = False, force: bool = False) -> Optional[dict]:
         with self._lock:
             book = self._books.get(book_id)
             if not book:
                 return None
+            if page_num is not None and not force:
+                pages = book.get("pages", [])
+                if 1 <= page_num <= len(pages):
+                    p = pages[page_num - 1]
+                    if p.get("ai_checked"):
+                        return {
+                            "engine": p.get("ai_engine") or "gemini",
+                            "suggestions": copy.deepcopy(p.get("ai_suggestions") or []),
+                            "scanned_pages": [page_num],
+                            "cached": True,
+                            "ai_checked": True,
+                        }
             book_copy = copy.deepcopy(book)
-            skip_pages = self._build_skip_pages(book) if (page_num is None and skip_checked) else None
+            skip_pages = (
+                None if (page_num is not None or force)
+                else self._build_skip_pages(book, for_ai=True, skip_checked=skip_checked)
+            )
         res = gemini_check_pages(book_copy, self.root_dir, page_num=page_num, skip_pages=skip_pages)
-        if page_num is None:
-            return self._save_book_spell_session(book_id, res, skip_checked=skip_checked)
-        return res
+        scanned = res.get("scanned_pages") or []
+        eng = res.get("engine") or "gemini"
+        sugs = res.get("suggestions") or []
+        by_page: Dict[int, list] = {}
+        for s in sugs:
+            pn = s.get("page_num")
+            if pn is not None:
+                by_page.setdefault(int(pn), []).append(s)
+
+        with self._lock:
+            book = self._books.get(book_id)
+            if not book:
+                return res
+            pages_by_num = {p.get("page_num"): p for p in book.get("pages", [])}
+            for pn in scanned:
+                p = pages_by_num.get(pn)
+                if not p:
+                    continue
+                p_sugs = by_page.get(pn, [])
+                p["ai_checked"] = True
+                p["ai_engine"] = eng
+                p["ai_suggestions"] = copy.deepcopy(p_sugs)
+                if force and p.get("verified") and p_sugs:
+                    p["verified"] = False
+            if page_num is not None:
+                sess = book.get("spellcheck_session")
+                if sess and str(sess.get("engine") or "").startswith("gemini"):
+                    chk = set(sess.get("checked_pages") or [])
+                    chk.add(page_num)
+                    sess["checked_pages"] = sorted(chk)
+                    sess["suggestions"] = [s for s in (sess.get("suggestions") or []) if s.get("page_num") != page_num] + list(by_page.get(page_num, []))
+                self._save(book_id)
+                res["cached"] = False
+                res["ai_checked"] = True
+                return res
+            # For whole book: merge newly scanned pages with previously ai_checked non-verified pages
+            merged_sugs = []
+            all_ai_checked = []
+            for p in book.get("pages", []):
+                if p.get("ai_checked"):
+                    all_ai_checked.append(p.get("page_num"))
+                    if not p.get("verified"):
+                        merged_sugs.extend(p.get("ai_suggestions") or [])
+            res_for_sess = {
+                "engine": eng,
+                "suggestions": merged_sugs,
+                "scanned_pages": sorted(set(scanned) | set(all_ai_checked)),
+            }
+        out = self._save_book_spell_session(book_id, res_for_sess, skip_checked=skip_checked)
+        out["newly_scanned_pages"] = len(scanned)
+        return out
 
     def fetch_gemini_models(self, api_key: str = "") -> dict:
         return list_gemini_models(self.root_dir, api_key=api_key)
