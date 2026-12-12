@@ -246,7 +246,7 @@
 .sc-chip.active { background:#fee2e2; border-color:#dc2626; box-shadow:0 0 0 2px rgba(220,38,38,.15); }
 .res-block.has-sc { border-left: 3px solid #ef4444; background: #fffafa; }
 .sc-bar { display:flex; flex-direction:column; gap:7px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:8px 10px; margin-bottom:10px; font-size:12px; }
-.sc-row-top { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.sc-row-top { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; flex-wrap:nowrap; }
 .sc-row-acts { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
 .sc-grp { display:inline-flex; align-items:center; gap:4px; padding-right:6px; border-right:1px solid #e2e8f0; }
 .sc-grp:last-child { border-right:none; padding-right:0; }
@@ -1089,7 +1089,7 @@ function renderResult() {
     scBarHtml = `<div class="sc-bar">
       <div class="sc-row-top">
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${engBadge}<span>${msg}</span>${wholeInfo}</div>
-        <button class="btn" style="padding:2px 8px;font-size:11px;color:#64748b;" onclick="stopInlineSpellCheck()" title="Spell Check ပိတ်ရန်">✕ Exit</button>
+        <button class="btn" style="padding:2px 8px;font-size:11px;color:#64748b;flex-shrink:0;" onclick="stopInlineSpellCheck()" title="Spell Check ပိတ်ရန်">✕ Exit</button>
       </div>
       <div class="sc-row-acts">
         <span class="sc-grp">
@@ -2157,6 +2157,7 @@ async function runWholeBookSpellCheck(skipChecked = false) {
   if (!currentBook) return;
   closeSpellPopover();
   _spellLoading = true;
+  _spellEngine = _spellMode === 'saturngod' ? 'saturngod/myanmar_spelling_checker' : 'Local Rules';
   _spellSuggestions = [];
   _bookSpellScanned = false;
   _bookSpellMap = {};
@@ -2295,6 +2296,7 @@ async function runInlineSpellCheck() {
   if (!currentBook) return;
   closeSpellPopover();
   _spellLoading = true;
+  _spellEngine = _spellMode === 'saturngod' ? 'saturngod/myanmar_spelling_checker' : 'Local Rules';
   _spellSuggestions = [];
   renderResult();
   try {
@@ -2700,7 +2702,34 @@ function openLocalSpellModal() {
     kBadge.textContent = _kenlmAvailable ? 'Available' : 'Not installed on Windows';
     kBadge.style.color = _kenlmAvailable ? '#15803d' : '#b45309';
   }
+  const kBtn = document.getElementById('btnInstallKenlm');
+  if (kBtn) kBtn.style.display = _kenlmAvailable ? 'none' : 'inline-flex';
   m.style.display = 'flex';
+}
+
+async function installKenlmFromModal() {
+  const btn = document.getElementById('btnInstallKenlm');
+  const badge = document.getElementById('kenlmStatusBadge');
+  if (btn) { btn.disabled = true; btn.textContent = 'Installing…'; }
+  if (badge) { badge.textContent = 'Installing KenLM…'; badge.style.color = '#2563eb'; }
+  try {
+    const res = await api('/api/spellcheck/install-kenlm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    _kenlmAvailable = !!res.kenlm_available;
+    if (badge) {
+      badge.textContent = _kenlmAvailable ? 'Available' : 'Install failed';
+      badge.style.color = _kenlmAvailable ? '#15803d' : '#b91c1c';
+    }
+    if (btn) {
+      btn.disabled = false;
+      btn.style.display = _kenlmAvailable ? 'none' : 'inline-flex';
+      btn.textContent = 'Install KenLM';
+    }
+    showToast(res.message || (_kenlmAvailable ? 'KenLM installed!' : 'Install failed'), 4500);
+  } catch (err) {
+    if (btn) { btn.disabled = false; btn.textContent = 'Install KenLM'; }
+    if (badge) { badge.textContent = 'Install failed'; badge.style.color = '#b91c1c'; }
+    showToast(err.message || String(err), 5000);
+  }
 }
 
 function closeLocalSpellModal() {
@@ -2769,6 +2798,7 @@ async function runAiSpellCheck(wholeBook, skipChecked = false) {
   if (!currentBook) return;
   closeSpellPopover();
   _spellLoading = true;
+  _spellEngine = '✨ Gemini AI';
   _spellSuggestions = [];
   if (wholeBook && !skipChecked) {
     _bookSpellMap = {};
@@ -3291,7 +3321,7 @@ async function applySelectedRunningHeads() {
       <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;padding:8px;border:1px solid #e2e8f0;border-radius:8px;">
         <input type="checkbox" id="chkEngKenlm" checked style="margin-top:2px;">
         <div>
-          <div style="font-weight:600;">saturngod/myanmar_spelling_checker (KenLM) <span id="kenlmStatusBadge" style="font-size:11px;font-weight:500;margin-left:4px;"></span></div>
+          <div style="font-weight:600;">saturngod/myanmar_spelling_checker (KenLM) <span id="kenlmStatusBadge" style="font-size:11px;font-weight:500;margin-left:4px;"></span> <button type="button" id="btnInstallKenlm" class="btn" style="display:none;padding:1px 7px;font-size:10.5px;margin-left:4px;border-color:#2563eb;color:#1d4ed8;" onclick="event.preventDefault();event.stopPropagation();installKenlmFromModal()">Install KenLM</button></div>
           <div style="font-size:11.5px;color:#64748b;">ဝါကျအစီအစဉ်လိုက် KenLM N-gram မော်ဒယ်ဖြင့် စစ်ဆေးသည် (Windows တွင် Python package မရှိပါက SymSpell ကိုသာ သုံးပါမည်)</div>
         </div>
       </label>

@@ -247,6 +247,39 @@ def load_local_spell_config(cache_root: Path) -> dict:
     return out
 
 
+def install_kenlm(cache_root: Path) -> dict:
+    global _CORRECTOR, _SYMSPELL, _ENGINE_MODE
+    last_err = ""
+    for pkg in ("kenlm", "https://github.com/kpu/kenlm/archive/master.zip"):
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-m", "pip", "install", "--prefer-binary", pkg],
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+            if proc.returncode == 0:
+                with _INIT_LOCK:
+                    _CORRECTOR = None
+                    _SYMSPELL = None
+                    _ENGINE_MODE = "uninitialized"
+                mode = init_spell_checker(cache_root)
+                ok = mode.startswith("kenlm+symspell")
+                return {
+                    "ok": ok,
+                    "kenlm_available": ok,
+                    "message": "KenLM installed successfully!" if ok else "Installed package, but KenLM failed to load.",
+                }
+            last_err = (proc.stderr or proc.stdout or "").strip()[-400:]
+        except Exception as exc:
+            last_err = str(exc)
+    return {
+        "ok": False,
+        "kenlm_available": False,
+        "message": f"Windows တွင် KenLM install မအောင်မြင်ပါ (MSVC C++ Build Tools လိုအပ်နိုင်ပါသည်): {last_err}",
+    }
+
+
 def save_local_spell_config(cache_root: Path, engines: dict) -> dict:
     cfg_path = cache_root / "local_spell_config.json"
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
@@ -304,10 +337,7 @@ def _check_text_enhanced(
                 changes.append((tok, cleaned))
                 continue
 
-        if use_word_dict and _is_likely_pali(tok):
-            if token_cache is not None:
-                token_cache[tok] = None
-            continue
+
 
         # 3. Syllable-level check (OCR confusion rules first, then SymSpell)
         sylls = _split_myanmar_syllables(tok)

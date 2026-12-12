@@ -262,6 +262,11 @@ def make_handler(manager: BookManager):
                 self._send_json(res)
                 return
 
+            if path == "/api/spellcheck/install-kenlm":
+                res = manager.install_kenlm_engine()
+                self._send_json(res, status=200 if res.get("ok") else 400)
+                return
+
             if path == "/api/remote/test":
                 body = self._read_json_body()
                 t_url = (body.get("url") or "").strip().rstrip("/")
