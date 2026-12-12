@@ -1,17 +1,24 @@
-"""Burmese Spelling Checker integration powered by saturngod/myanmar_spelling_checker (KenLM + SymSpell)."""
+"""Burmese Spelling Checker integration:
+1. saturngod/myanmar_spelling_checker (KenLM + SymSpell syllable model)
+2. myanmar-words (Word-level Burmese dictionary to eliminate false positives)
+3. Burmese OCR Visual Confusion & Unicode Rules (e.g. ံ<->်, ိ<->ီ, ု<->ူ, stray virama)
+4. Global Personal Dictionary (shared across all books)
+"""
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
 import threading
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 _INIT_LOCK = threading.Lock()
 _CORRECTOR = None
 _SYMSPELL = None
+_WORD_SET: Set[str] = set()
 _ENGINE_MODE = "uninitialized"  # "kenlm+symspell" | "symspell_only"
 _MODEL_DIR: Optional[Path] = None
 
@@ -29,6 +36,31 @@ _MY_SYLLABLE_RE = re.compile(
     r"(?:[\u1000-\u1021]\u103A[\u1037\u1038]?)*)"
 )
 
+# Common Burmese OCR visual confusions (character-level swaps)
+_OCR_CONFUSION_PAIRS = [
+    ("\u1036", "\u103A"),  # ံ (anusvara) <-> ် (asat), e.g. နောံ -> နော်
+    ("\u103A", "\u1036"),
+    ("\u102D", "\u102E"),  # ိ <-> ီ
+    ("\u102E", "\u102D"),
+    ("\u102F", "\u1030"),  # ု <-> ူ
+    ("\u1030", "\u102F"),
+    ("\u1037", "\u1038"),  # ့ <-> း
+    ("\u1038", "\u1037"),
+    ("တ", "ထ"),
+    ("ထ", "တ"),
+    ("ပ", "ဗ"),
+    ("ဗ", "ပ"),
+    ("စ", "ဓ"),
+    ("ဓ", "စ"),
+    ("က", "ဂ"),
+    ("ဂ", "က"),
+]
+
+# Obvious duplicated Myanmar vowel/tone marks from OCR
+_DUP_MARK_RE = re.compile(r"([\u102B-\u1030\u1032\u1036-\u103A])\1+")
+# Stray virama not followed by a Myanmar consonant
+_STRAY_VIRAMA_RE = re.compile(r"\u1039(?![\u1000-\u1021])")
+
 
 def _split_myanmar_syllables(word: str) -> List[str]:
     return [m.group(0) for m in _MY_SYLLABLE_RE.finditer(word) if m.group(0)]
@@ -44,6 +76,58 @@ def _is_likely_pali(word: str) -> bool:
     if _PALI_ENDING_RE.search(word):
         return True
     return False
+
+
+def load_global_dictionary(cache_root: Path) -> Set[str]:
+    path = cache_root / "global_dictionary.json"
+    if not path.is_file():
+        return set()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            return {str(w).strip() for w in data if str(w).strip()}
+    except Exception:
+        pass
+    return set()
+
+
+def add_to_global_dictionary(cache_root: Path, word: str) -> List[str]:
+    w = (word or "").strip()
+    path = cache_root / "global_dictionary.json"
+    words = sorted(load_global_dictionary(cache_root))
+    if w and w not in words:
+        words.append(w)
+        words.sort()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(words, ensure_ascii=False, indent=2), encoding="utf-8")
+    return words
+
+
+def _load_word_dictionary() -> Set[str]:
+    """Load word-level Burmese dictionary from myanmar-words (if installed/installable)."""
+    words: Set[str] = set()
+    try:
+        import myanmar_words  # type: ignore
+    except ImportError:
+        try:
+            subprocess.run(
+                [sys.executable, "-m", "pip", "install", "-q", "myanmar-words"],
+                check=True,
+                timeout=60,
+            )
+            import myanmar_words  # type: ignore
+        except Exception:
+            return words
+    try:
+        all_w = myanmar_words.get("all")
+        if isinstance(all_w, (list, set, tuple)):
+            for w in all_w:
+                ws = str(w).strip()
+                if ws:
+                    words.add(ws)
+    except Exception:
+        pass
+    return words
 
 
 def _ensure_deps_and_model(cache_root: Path) -> Tuple[str, Path]:
@@ -73,14 +157,15 @@ def _ensure_deps_and_model(cache_root: Path) -> Tuple[str, Path]:
 
 
 def init_spell_checker(cache_root: Path) -> str:
-    """Lazy-initialize saturngod/myanmar_spelling_checker (KenLM+SymSpell if kenlm available, else SymSpell)."""
-    global _CORRECTOR, _SYMSPELL, _ENGINE_MODE, _MODEL_DIR
+    """Lazy-initialize KenLM/SymSpell + Word Dictionary."""
+    global _CORRECTOR, _SYMSPELL, _WORD_SET, _ENGINE_MODE, _MODEL_DIR
     with _INIT_LOCK:
         if _CORRECTOR is not None or _SYMSPELL is not None:
             return _ENGINE_MODE
 
         repo_str, repo_dir = _ensure_deps_and_model(cache_root)
         _MODEL_DIR = repo_dir / "final_small"
+        _WORD_SET = _load_word_dictionary()
 
         # Try full KenLM + SymSpell Corrector first
         try:
@@ -90,7 +175,7 @@ def init_spell_checker(cache_root: Path) -> str:
             from corrector import Corrector  # type: ignore
 
             _CORRECTOR = Corrector(str(_MODEL_DIR))
-            _ENGINE_MODE = "kenlm+symspell"
+            _ENGINE_MODE = "kenlm+symspell+worddict" if _WORD_SET else "kenlm+symspell"
             return _ENGINE_MODE
         except Exception:
             pass
@@ -103,23 +188,43 @@ def init_spell_checker(cache_root: Path) -> str:
         if freq_file.is_file():
             sym.load_dictionary(str(freq_file), term_index=0, count_index=1, separator=" ")
         _SYMSPELL = sym
-        _ENGINE_MODE = "symspell_only"
+        _ENGINE_MODE = "symspell+worddict+ocr" if _WORD_SET else "symspell+ocr"
         return _ENGINE_MODE
 
 
-def _check_text_symspell_only(text: str, token_cache: Optional[Dict[str, Optional[str]]] = None) -> List[Tuple[str, str]]:
-    """Syllable-aware SymSpell check when KenLM C++ extension is unavailable.
+def _best_ocr_confusion_syllable(syl: str) -> Optional[str]:
+    """Check if swapping an OCR-confused character yields a high-frequency valid syllable."""
+    from symspellpy import Verbosity
 
-    Splits Myanmar tokens into syllables first so valid multi-syllable words
-    (e.g. 'အလွန်', 'နမော', 'ကရ') are never falsely flagged against syllable_freq.txt.
-    """
+    if not _SYMSPELL:
+        return None
+    best_term: Optional[str] = None
+    best_count = 0
+    for src, dst in _OCR_CONFUSION_PAIRS:
+        if src not in syl:
+            continue
+        cand = syl.replace(src, dst, 1)
+        if cand == syl:
+            continue
+        hits = _SYMSPELL.lookup(cand, Verbosity.TOP, max_edit_distance=0)
+        if hits and hits[0].count >= 300 and hits[0].count > best_count:
+            best_term = hits[0].term
+            best_count = hits[0].count
+    return best_term
+
+
+def _check_text_enhanced(
+    text: str,
+    token_cache: Optional[Dict[str, Optional[str]]] = None,
+) -> List[Tuple[str, str]]:
+    """Syllable-aware SymSpell + Word-Level Dictionary + Burmese OCR Visual Confusion Rules."""
     from symspellpy import Verbosity
 
     if not _SYMSPELL or not text.strip():
         return []
     changes: List[Tuple[str, str]] = []
     tokens = re.findall(r"[\u1000-\u103F\u104C-\u109F]+", text)
-    seen = set()
+    seen: Set[str] = set()
     for tok in tokens:
         if len(tok) < 2 or tok in seen:
             continue
@@ -129,10 +234,29 @@ def _check_text_symspell_only(text: str, token_cache: Optional[Dict[str, Optiona
                 seen.add(tok)
                 changes.append((tok, cached))
             continue
+
+        # 1. Word-level dictionary check (myanmar-words)
+        if _WORD_SET and tok in _WORD_SET:
+            if token_cache is not None:
+                token_cache[tok] = None
+            continue
+
+        # 2. OCR structural sanity checks (duplicate marks / stray virama)
+        cleaned = _DUP_MARK_RE.sub(r"\1", tok)
+        cleaned = _STRAY_VIRAMA_RE.sub("", cleaned)
+        if cleaned != tok and cleaned:
+            if token_cache is not None:
+                token_cache[tok] = cleaned
+            seen.add(tok)
+            changes.append((tok, cleaned))
+            continue
+
         if _is_likely_pali(tok):
             if token_cache is not None:
                 token_cache[tok] = None
             continue
+
+        # 3. Syllable-level check (OCR confusion rules first, then SymSpell)
         sylls = _split_myanmar_syllables(tok)
         if not sylls:
             if token_cache is not None:
@@ -144,12 +268,19 @@ def _check_text_symspell_only(text: str, token_cache: Optional[Dict[str, Optiona
             if len(syl) < 2:
                 continue
             exact = _SYMSPELL.lookup(syl, Verbosity.TOP, max_edit_distance=0)
-            if exact:
+            if exact and exact[0].count >= 15:
                 continue
-            sug = _SYMSPELL.lookup(syl, Verbosity.TOP, max_edit_distance=1)
-            if sug and sug[0].term != syl and sug[0].count >= 200:
-                fixed_sylls[si] = sug[0].term
+            ocr_cand = _best_ocr_confusion_syllable(syl)
+            if ocr_cand:
+                fixed_sylls[si] = ocr_cand
                 changed = True
+                continue
+            if not exact:
+                sug = _SYMSPELL.lookup(syl, Verbosity.TOP, max_edit_distance=1)
+                if sug and sug[0].term != syl and sug[0].count >= 250:
+                    fixed_sylls[si] = sug[0].term
+                    changed = True
+
         candidate = "".join(fixed_sylls) if changed else None
         if candidate and candidate != tok:
             if token_cache is not None:
@@ -172,7 +303,7 @@ def scan_book_spelling(
     mode = init_spell_checker(cache_root)
     results: List[dict] = []
     token_cache: Dict[str, Optional[str]] = {}
-    ignored_words = set(book.get("ignored_spellings") or [])
+    ignored_words = set(book.get("ignored_spellings") or []) | load_global_dictionary(cache_root)
     ignored_spots = set(book.get("ignored_spell_spots") or [])
     pages = book.get("pages", [])
     if page_num is not None:
@@ -189,13 +320,13 @@ def scan_book_spelling(
             txt = (b.get("text") or "").strip()
             if not txt:
                 continue
-            if mode == "kenlm+symspell" and _CORRECTOR is not None:
+            if mode.startswith("kenlm+symspell") and _CORRECTOR is not None:
                 try:
                     _, changes = _CORRECTOR.correct(txt, return_changes=True)
                 except Exception:
                     changes = []
             else:
-                changes = _check_text_symspell_only(txt, token_cache=token_cache)
+                changes = _check_text_enhanced(txt, token_cache=token_cache)
 
             for wrong, right in changes:
                 if not wrong or not right or wrong == right:

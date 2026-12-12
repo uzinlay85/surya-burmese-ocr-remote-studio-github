@@ -202,6 +202,12 @@ def make_handler(manager: BookManager):
                 self._send_json({"workers": saved, "concurrency": manager.get_concurrency(), "results": results})
                 return
 
+            if path == "/api/spellcheck/global-ignore":
+                body = self._read_json_body()
+                res = manager.add_global_spell_word(body.get("word", ""), book_id=body.get("book_id"))
+                self._send_json(res)
+                return
+
             if path == "/api/remote/test":
                 body = self._read_json_body()
                 ok, msg = check_llama_server(body.get("url", ""), body.get("api_key", ""), timeout=6.0)

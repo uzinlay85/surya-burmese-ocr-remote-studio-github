@@ -887,7 +887,7 @@ function renderResult() {
   let scBarHtml = '';
   if (spellCheckActive && resultTab === 'read') {
     const cnt = _spellSuggestions.length;
-    const engBadge = _spellEngine ? `<span style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:999px;padding:1px 7px;font-size:10.5px;font-weight:600;">${esc(_spellEngine === 'kenlm+symspell' ? 'KenLM+SymSpell' : 'SymSpell')}</span>` : '';
+    const engBadge = _spellEngine ? `<span style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:999px;padding:1px 7px;font-size:10.5px;font-weight:600;">${esc(_spellEngine || 'SymSpell+OCR')}</span>` : '';
     let wholeInfo = '';
     let navBtns = '';
     if (_bookSpellScanned) {
@@ -2068,9 +2068,10 @@ function openSpellPopover(ev, idx) {
       <button type="button" class="btn" style="padding:4px 7px;font-size:11.5px;" onclick="applyCustomSpell(${idx})" title="ဒီနေရာတစ်ခုတည်း ပြင်ရန်">Apply</button>
       <button type="button" class="btn" style="padding:4px 7px;font-size:11.5px;border-color:#2563eb;color:#1d4ed8;" onclick="applyCustomSpellAllBook(${idx})" title="ရိုက်ထည့်ထားသည့်အတိုင်း စာအုပ်တစ်အုပ်လုံး ပြင်ရန်">All</button>
     </div>
-    <div style="display:flex;justify-content:space-between;gap:5px;">
-      <button type="button" class="btn" style="padding:3px 8px;font-size:11px;color:#475569;" onclick="ignoreSpellSuggestion(${idx})">Ignore (ဒီနေရာ)</button>
-      <button type="button" class="btn" style="padding:3px 8px;font-size:11px;color:#475569;" onclick="ignoreSpellAllBook(${idx})">Ignore All (တစ်အုပ်လုံး)</button>
+    <div style="display:flex;justify-content:space-between;gap:4px;flex-wrap:wrap;">
+      <button type="button" class="btn" style="padding:3px 7px;font-size:11px;color:#475569;" onclick="ignoreSpellSuggestion(${idx})">Ignore (၁)</button>
+      <button type="button" class="btn" style="padding:3px 7px;font-size:11px;color:#475569;" onclick="ignoreSpellAllBook(${idx})">Ignore (တစ်အုပ်)</button>
+      <button type="button" class="btn" style="padding:3px 7px;font-size:11px;border-color:#0f766e;color:#0f766e;font-weight:600;" onclick="ignoreSpellGlobal(${idx})" title="စာအုပ်အားလုံးအတွက် Global Dictionary ထဲ ထည့်သိမ်းရန်">+ Global Dict</button>
     </div>
   `;
   pop.style.display = 'block';
@@ -2138,6 +2139,25 @@ async function ignoreSpellSuggestion(idx) {
       });
     } catch (e) {}
   }
+}
+
+
+async function ignoreSpellGlobal(idx) {
+  const s = _spellSuggestions[idx];
+  if (!s) return;
+  const orig = s.original;
+  _removeWordFromSpellMaps(orig);
+  updateSpellBtnBadge();
+  closeSpellPopover();
+  renderResult();
+  try {
+    await api('/api/spellcheck/global-ignore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ word: orig, book_id: currentBook ? currentBook.id : null }),
+    });
+  } catch (e) {}
+  showToast(`"${orig}" ကို Global Dictionary ထဲ သိမ်းဆည်းပြီးပါပြီ (စာအုပ်အားလုံးတွင် မှန်သည်ဟု မှတ်မည်)`);
 }
 
 function _removeWordFromSpellMaps(originalWord) {

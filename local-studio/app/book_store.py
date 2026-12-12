@@ -15,7 +15,7 @@ import uuid
 from PIL import Image
 
 from .surya_client import OCRBlock, ocr_image_via_llama
-from .spell_checker import scan_book_spelling
+from .spell_checker import add_to_global_dictionary, scan_book_spelling
 from .myanmar_tools import (
     check_page_quality,
     detect_running_heads,
@@ -716,3 +716,16 @@ class BookManager:
                 sess["last_page"] = max(1, int(last_page))
                 self._save(book_id)
             return {"ok": True}
+
+    def add_global_spell_word(self, word: str, book_id: Optional[str] = None) -> dict:
+        words = add_to_global_dictionary(self.root_dir, word)
+        w = (word or "").strip()
+        if w and book_id:
+            with self._lock:
+                book = self._books.get(book_id)
+                if book:
+                    sess = book.get("spellcheck_session")
+                    if sess and isinstance(sess.get("suggestions"), list):
+                        sess["suggestions"] = [s for s in sess["suggestions"] if s.get("original") != w]
+                        self._save(book_id)
+        return {"ok": True, "count": len(words)}
