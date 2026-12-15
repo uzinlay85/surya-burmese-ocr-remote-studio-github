@@ -1473,6 +1473,46 @@ async function formatSelectedAsToc() {
     return;
   }
 
+  // Case 2b: Flattened or table-merged multi-entry 2-column TOC (multiple "title .... page" per line/cell)
+  {
+    let body2 = (blk.text || '').replace(/\r?\n/g, ' ').replace(/ {2,}/g, ' ').trim();
+    let thead2 = '';
+    const hdr2 = body2.match(/^(.*?စာမျက်နှာ)\s+/);
+    if (hdr2) {
+      const leftH = hdr2[1].replace('စာမျက်နှာ', '').trim() || 'အကြောင်းအရာ';
+      thead2 = `<thead><tr><th>${esc(leftH)}</th><th style="width:84px;text-align:right;">စာမျက်နှာ</th></tr></thead>`;
+      body2 = body2.slice(hdr2[0].length);
+    } else if (headerBlockIdx >= 0) {
+      const htxt = (page.blocks[headerBlockIdx].text || '').trim();
+      const leftH = htxt.replace('စာမျက်နှာ', '').trim() || 'အကြောင်းအရာ';
+      thead2 = `<thead><tr><th>${esc(leftH)}</th><th style="width:84px;text-align:right;">စာမျက်နှာ</th></tr></thead>`;
+    }
+    const reFlat2 = /(.+?)(?:\s*[\.…·_]{2,}[,\s]*|\t+\s*)([၀-၉0-9]{1,4}(?:\s*[-–—]\s*[၀-၉0-9]{1,4})?)(?=\s+|$)/g;
+    const flatTwoRows = [];
+    let fm;
+    while ((fm = reFlat2.exec(body2)) !== null) {
+      const title = fm[1].replace(/[\.\s…·_,\t\-]+$/g, '').trim();
+      const pg = fm[2].replace(/\s+/g, '').trim();
+      if (title && title.length >= 2) flatTwoRows.push([title, pg]);
+    }
+    if (flatTwoRows.length >= 2 && flatTwoRows.length > twoColRows.length) {
+      pushUndoSnapshot();
+      const tbody = flatTwoRows.map(r => `<tr><td>${esc(r[0])}</td><td style="text-align:right;white-space:nowrap;vertical-align:top;">${esc(r[1])}</td></tr>`).join('');
+      blk.kind = 'Table';
+      blk.html = `<table class="toc-table">${thead2}<tbody>${tbody}</tbody></table>`;
+      blk.text = (thead2 ? 'အကြောင်းအရာ\tစာမျက်နှာ\n' : '') + flatTwoRows.map(r => r.join('\t')).join('\n');
+      if (headerBlockIdx >= 0 && headerBlockIdx < targetIdx) {
+        page.blocks.splice(headerBlockIdx, 1);
+        page.blocks.forEach((b, i) => { b.index = i + 1; });
+        selectedBlockIdx = targetIdx - 1;
+      } else {
+        selectedBlockIdx = targetIdx;
+      }
+      await saveBlocks();
+      return;
+    }
+  }
+
   if (twoColRows.length >= 2) {
     pushUndoSnapshot();
     let thead = '';
