@@ -230,11 +230,13 @@ def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
 
     preserve_breaks = bool(book.get("preserve_page_breaks", True))
     if preserve_breaks:
+        normal.paragraph_format.space_after = Pt(3)
+        normal.paragraph_format.line_spacing = 1.05
         s0 = doc.sections[0]
-        s0.top_margin = Inches(0.65)
-        s0.bottom_margin = Inches(0.65)
-        s0.left_margin = Inches(0.75)
-        s0.right_margin = Inches(0.75)
+        s0.top_margin = Inches(0.55)
+        s0.bottom_margin = Inches(0.55)
+        s0.left_margin = Inches(0.65)
+        s0.right_margin = Inches(0.65)
 
     cover_page = int(book.get("cover_page") or 0)
     if cover_page > 0:
@@ -293,10 +295,10 @@ def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
             from docx.enum.section import WD_SECTION
             target_section = doc.add_section(WD_SECTION.NEW_PAGE)
             if preserve_breaks:
-                target_section.top_margin = Inches(0.65)
-                target_section.bottom_margin = Inches(0.65)
-                target_section.left_margin = Inches(0.75)
-                target_section.right_margin = Inches(0.75)
+                target_section.top_margin = Inches(0.55)
+                target_section.bottom_margin = Inches(0.55)
+                target_section.left_margin = Inches(0.65)
+                target_section.right_margin = Inches(0.65)
             target_section.header.is_linked_to_previous = False
             target_section.footer.is_linked_to_previous = False
             section_switched = True
@@ -395,16 +397,28 @@ def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
             fld.append(r)
             paragraph._p.append(fld)
 
-        if h_text or p_pos == "top_right":
+        if h_text or p_pos in ("top_right", "top_center"):
+            from docx.enum.text import WD_TAB_ALIGNMENT
             hp = sec.header.paragraphs[0]
-            hp.alignment = WD_ALIGN_PARAGRAPH.RIGHT if p_pos == "top_right" and not h_text else WD_ALIGN_PARAGRAPH.CENTER
-            if h_text:
-                hr = hp.add_run(h_text + ("   |   " if p_pos == "top_right" else ""))
+            if p_pos == "top_right" and h_text:
+                hp.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                usable_w = (sec.page_width or Inches(8.5)) - (sec.left_margin or Inches(0.65)) - (sec.right_margin or Inches(0.65))
+                hp.paragraph_format.tab_stops.add_tab_stop(usable_w // 2, WD_TAB_ALIGNMENT.CENTER)
+                hp.paragraph_format.tab_stops.add_tab_stop(usable_w, WD_TAB_ALIGNMENT.RIGHT)
+                hr = hp.add_run("\t" + h_text + "\t")
                 hr.font.name = "Pyidaungsu"
                 hr.font.size = Pt(10)
                 hr.font.color.rgb = RGBColor(0x55, 0x55, 0x55)
-            if p_pos == "top_right":
                 _append_page_field(hp)
+            else:
+                hp.alignment = WD_ALIGN_PARAGRAPH.RIGHT if p_pos == "top_right" else WD_ALIGN_PARAGRAPH.CENTER
+                if h_text:
+                    hr = hp.add_run(h_text + ("   |   " if p_pos == "top_center" else ""))
+                    hr.font.name = "Pyidaungsu"
+                    hr.font.size = Pt(10)
+                    hr.font.color.rgb = RGBColor(0x55, 0x55, 0x55)
+                if p_pos in ("top_right", "top_center"):
+                    _append_page_field(hp)
 
         if f_text or p_pos in ("bottom_center", "bottom_right"):
             fp = sec.footer.paragraphs[0]
