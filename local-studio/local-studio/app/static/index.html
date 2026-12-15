@@ -925,6 +925,7 @@ async function saveStartPageFromWorkspace() {
         page_num_start_mode: 'custom_page',
         page_num_start_page: pdfP,
         page_num_start_num: bookStart,
+        ...((!currentBook.page_num_pos || currentBook.page_num_pos === 'none') ? { page_num_pos: 'bottom_center', page_num_fmt: currentBook.page_num_fmt || 'myanmar' } : {}),
       }),
     });
     if (res && res.id) {
@@ -3347,6 +3348,10 @@ async function saveRemoteWorkers() {
             <input id="expStartNum" type="number" min="1" value="1" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;box-sizing:border-box;">
           </div>
         </div>
+        <label style="display:flex;align-items:center;gap:8px;margin-top:4px;cursor:pointer;font-weight:600;color:#0f172a;">
+          <input id="expPreservePageBreaks" type="checkbox" checked>
+          Preserve Original Page Breaks (မူရင်း PDF စာမျက်နှာတစ်ရွက်ချင်းစီအတိုင်း Page Break ခွဲထုတ်ရန်)
+        </label>
       </div>
     </div>
     <div id="expMetaStatus" style="font-size:12px;color:#15803d;margin:10px 0 6px;min-height:16px;"></div>
@@ -3392,6 +3397,7 @@ function openExportModal() {
   document.getElementById('expStartPage').value = String(currentBook.page_num_start_page || 1);
   document.getElementById('expStartPageWrap').style.display = sm === 'custom_page' ? 'block' : 'none';
   document.getElementById('expStartNum').value = String(currentBook.page_num_start_num || 1);
+  document.getElementById('expPreservePageBreaks').checked = (currentBook.preserve_page_breaks !== false);
   document.getElementById('expMetaStatus').textContent = '';
   document.getElementById('exportModal').style.display = 'flex';
 }
@@ -3409,6 +3415,7 @@ async function saveExportMeta() {
     page_num_start_mode: document.getElementById('expStartMode').value,
     page_num_start_page: parseInt(document.getElementById('expStartPage').value || '1', 10),
     page_num_start_num: parseInt(document.getElementById('expStartNum').value || '1', 10),
+    preserve_page_breaks: !!document.getElementById('expPreservePageBreaks').checked,
   };
   const res = await fetch(`/api/books/${currentBook.id}/metadata`, {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)

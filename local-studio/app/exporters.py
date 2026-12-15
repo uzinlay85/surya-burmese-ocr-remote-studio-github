@@ -228,6 +228,14 @@ def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
     for attr in ("w:ascii", "w:hAnsi", "w:cs", "w:eastAsia"):
         rFonts.set(qn(attr), "Pyidaungsu")
 
+    preserve_breaks = bool(book.get("preserve_page_breaks", True))
+    if preserve_breaks:
+        s0 = doc.sections[0]
+        s0.top_margin = Inches(0.65)
+        s0.bottom_margin = Inches(0.65)
+        s0.left_margin = Inches(0.75)
+        s0.right_margin = Inches(0.75)
+
     cover_page = int(book.get("cover_page") or 0)
     if cover_page > 0:
         pages_list = book.get("pages") or []
@@ -236,22 +244,26 @@ def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
             if c_img.is_file():
                 doc.add_picture(str(c_img), width=Inches(5.8))
                 doc.add_page_break()
-    doc.add_heading(_xml_clean(book.get("title", "OCR Book")), level=0)
-    author = _xml_clean(book.get("author", "")).strip()
-    if author:
-        ap = doc.add_paragraph(author)
-        for run in ap.runs:
-            run.font.name = "Pyidaungsu"
-            run.font.size = Pt(13)
-            run.italic = True
+    if not preserve_breaks:
+        doc.add_heading(_xml_clean(book.get("title", "OCR Book")), level=0)
+        author = _xml_clean(book.get("author", "")).strip()
+        if author:
+            ap = doc.add_paragraph(author)
+            for run in ap.runs:
+                run.font.name = "Pyidaungsu"
+                run.font.size = Pt(13)
+                run.italic = True
 
     h_mode = book.get("header_mode", "none")
     h_text = _xml_clean(book.get("title", "") if h_mode == "title" else (book.get("header_text", "") if h_mode == "custom" else "")).strip()
     f_text = _xml_clean(book.get("footer_text", "")).strip()
-    p_pos = book.get("page_num_pos", "none")
+    p_pos = book.get("page_num_pos")
     p_fmt = book.get("page_num_fmt", "myanmar")
     start_mode = book.get("page_num_start_mode", "after_cover")
     start_num = max(1, int(book.get("page_num_start_num") or 1))
+    if (not p_pos or (p_pos == "none" and "page_num_pos" not in book)) and start_mode == "custom_page" and int(book.get("page_num_start_page") or 1) > 1:
+        p_pos = "bottom_center"
+    p_pos = p_pos or "none"
     has_hf = bool(h_text or f_text or (p_pos and p_pos != "none"))
 
     # Determine which PDF page starts the numbered/headered Word section
@@ -269,18 +281,28 @@ def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
     section_switched = False
     has_body_content = False
 
-    for p in book.get("pages", []):
+    active_pages = [
+        pg for pg in book.get("pages", [])
+        if pg.get("mode", "ocr") != "skip" and not (preserve_breaks and cover_page > 0 and pg.get("page_num") == cover_page)
+    ]
+    for p_idx, p in enumerate(active_pages):
         mode = p.get("mode", "ocr")
-        if mode == "skip":
-            continue
         pnum = p.get("page_num", 1)
         just_switched_section = False
         if use_split_section and not section_switched and pnum >= start_pdf_page:
             from docx.enum.section import WD_SECTION
             target_section = doc.add_section(WD_SECTION.NEW_PAGE)
+            if preserve_breaks:
+                target_section.top_margin = Inches(0.65)
+                target_section.bottom_margin = Inches(0.65)
+                target_section.left_margin = Inches(0.75)
+                target_section.right_margin = Inches(0.75)
             target_section.header.is_linked_to_previous = False
             target_section.footer.is_linked_to_previous = False
             section_switched = True
+            just_switched_section = True
+        elif preserve_breaks and p_idx > 0:
+            doc.add_page_break()
             just_switched_section = True
 
         if mode == "picture":

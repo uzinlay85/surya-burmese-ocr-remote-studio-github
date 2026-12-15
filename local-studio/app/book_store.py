@@ -1037,6 +1037,7 @@ class BookManager:
         page_num_start_mode: Optional[str] = None,
         page_num_start_page: Optional[int] = None,
         page_num_start_num: Optional[int] = None,
+        preserve_page_breaks: Optional[bool] = None,
     ) -> Optional[dict]:
         with self._lock:
             book = self._books.get(book_id)
@@ -1066,6 +1067,8 @@ class BookManager:
                 book["page_num_start_page"] = max(1, int(page_num_start_page))
             if page_num_start_num is not None:
                 book["page_num_start_num"] = max(1, int(page_num_start_num))
+            if preserve_page_breaks is not None:
+                book["preserve_page_breaks"] = bool(preserve_page_breaks)
             self._save(book_id)
             return self.get_book(book_id)
 
