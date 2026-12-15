@@ -1342,11 +1342,11 @@ function _parseSingleTocBlock(rawText) {
 function _parseTwoColTocLine(rawLine) {
   const line = String(rawLine || '').replace(/\s+/g, ' ').trim();
   if (!line) return null;
-  // Matches: "ပရိကမ္မနှစ်မျိုး .... .... ၂၀၇" or "အဇ္ဇတနီဝိဘတ် .... .... ,၂၂၃"
-  const m = line.match(/^(.+?)[\.\s…·_,\-]+([၀-၉0-9]{1,4})[။\.\s]*$/);
+  // Matches: "ပရိကမ္မနှစ်မျိုး .... .... ၂၀၇" or "ကောက်ပုံ .... ၁၆၂-၁၆၃"
+  const m = line.match(/^(.+?)[\.\s…·_,\-]+([၀-၉0-9]{1,4}(?:\s*[-–—]\s*[၀-၉0-9]{1,4})?)[။\.\s]*$/);
   if (!m) return null;
   const title = m[1].replace(/[\.\s…·_,\-]+$/g, '').trim();
-  const pg = m[2].trim();
+  const pg = m[2].replace(/\s+/g, '').trim();
   if (!title || title.length < 2) return null;
   return [title, pg];
 }
@@ -1398,6 +1398,41 @@ async function formatSelectedAsToc() {
         page.blocks.splice(startIdx + 1, endIdx - startIdx);
         page.blocks.forEach((b, i) => { b.index = i + 1; });
       }
+      selectedBlockIdx = startIdx;
+      await saveBlocks();
+      return;
+    }
+    const single2 = _parseTwoColTocLine(flat);
+    if (single2) {
+      pushUndoSnapshot();
+      let startIdx = targetIdx;
+      let endIdx = targetIdx;
+      while (startIdx > 0 && !page.blocks[startIdx - 1].excluded && _parseTwoColTocLine(page.blocks[startIdx - 1].text)) startIdx--;
+      while (endIdx + 1 < page.blocks.length && !page.blocks[endIdx + 1].excluded && _parseTwoColTocLine(page.blocks[endIdx + 1].text)) endIdx++;
+      const rows2 = [];
+      for (let idx = startIdx; idx <= endIdx; idx++) {
+        const r = _parseTwoColTocLine(page.blocks[idx].text);
+        if (r) rows2.push(r);
+      }
+      let thead = '';
+      if (headerBlockIdx >= 0 && headerBlockIdx < startIdx) {
+        const htxt = (page.blocks[headerBlockIdx].text || '').trim();
+        const leftH = htxt.replace('စာမျက်နှာ', '').trim() || 'အကြောင်းအရာ';
+        thead = `<thead><tr><th>${esc(leftH)}</th><th style="width:84px;text-align:right;">စာမျက်နှာ</th></tr></thead>`;
+      }
+      const tbody = rows2.map(r => `<tr><td>${esc(r[0])}</td><td style="text-align:right;white-space:nowrap;vertical-align:top;">${esc(r[1])}</td></tr>`).join('');
+      const target = page.blocks[startIdx];
+      target.kind = 'Table';
+      target.html = `<table class="toc-table">${thead}<tbody>${tbody}</tbody></table>`;
+      target.text = rows2.map(r => r.join('\t')).join('\n');
+      if (endIdx > startIdx) {
+        page.blocks.splice(startIdx + 1, endIdx - startIdx);
+      }
+      if (headerBlockIdx >= 0 && headerBlockIdx < startIdx) {
+        page.blocks.splice(headerBlockIdx, 1);
+        startIdx -= 1;
+      }
+      page.blocks.forEach((b, i) => { b.index = i + 1; });
       selectedBlockIdx = startIdx;
       await saveBlocks();
       return;
