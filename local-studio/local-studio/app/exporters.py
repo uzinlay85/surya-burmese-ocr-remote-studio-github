@@ -379,23 +379,40 @@ def export_docx_bytes(book: dict, pages_dir: Path) -> bytes:
             pgNumType.set(qn("w:start"), str(start_num))
 
         def _append_page_field(paragraph):
-            fld = OxmlElement("w:fldSimple")
-            fld.set(qn("w:instr"), "PAGE")
-            r = OxmlElement("w:r")
-            rPr_f = OxmlElement("w:rPr")
-            rF = OxmlElement("w:rFonts")
-            for a in ("w:ascii", "w:hAnsi", "w:cs", "w:eastAsia"):
-                rF.set(qn(a), "Pyidaungsu")
-            rPr_f.append(rF)
-            sz = OxmlElement("w:sz")
-            sz.set(qn("w:val"), "20")
-            rPr_f.append(sz)
-            r.append(rPr_f)
-            t = OxmlElement("w:t")
-            t.text = str(start_num)
-            r.append(t)
-            fld.append(r)
-            paragraph._p.append(fld)
+            def _make_rPr():
+                rPr_f = OxmlElement("w:rPr")
+                rF = OxmlElement("w:rFonts")
+                for a in ("w:ascii", "w:hAnsi", "w:cs", "w:eastAsia"):
+                    rF.set(qn(a), "Pyidaungsu")
+                rPr_f.append(rF)
+                sz = OxmlElement("w:sz")
+                sz.set(qn("w:val"), "20")
+                rPr_f.append(sz)
+                return rPr_f
+
+            for kind, val in (
+                ("begin", None),
+                ("instr", " PAGE "),
+                ("separate", None),
+                ("text", str(start_num)),
+                ("end", None),
+            ):
+                r = OxmlElement("w:r")
+                r.append(_make_rPr())
+                if kind in ("begin", "separate", "end"):
+                    fc = OxmlElement("w:fldChar")
+                    fc.set(qn("w:fldCharType"), kind)
+                    r.append(fc)
+                elif kind == "instr":
+                    it = OxmlElement("w:instrText")
+                    it.set(qn("xml:space"), "preserve")
+                    it.text = val
+                    r.append(it)
+                else:
+                    t = OxmlElement("w:t")
+                    t.text = val
+                    r.append(t)
+                paragraph._p.append(r)
 
         if h_text or p_pos in ("top_right", "top_center"):
             from docx.enum.text import WD_TAB_ALIGNMENT
